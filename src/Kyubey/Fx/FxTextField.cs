@@ -132,7 +132,7 @@ public class FxTextField : TextBox, ICssTarget
                 </ControlTemplate.Triggers>
             </ControlTemplate>
             """;
-        template = (ControlTemplate)XamlReader.Parse(xaml);
+        template = (ControlTemplate)FxXaml.Parse(xaml);
         return template;
     }
 }

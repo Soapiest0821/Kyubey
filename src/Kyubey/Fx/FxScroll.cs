@@ -63,7 +63,7 @@ public class FxScroll : ScrollViewer, ICssTarget
     {
         if (template != null)
             return template;
-        template = (ControlTemplate)XamlReader.Parse("""
+        template = (ControlTemplate)FxXaml.Parse("""
             <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                              xmlns:fx="clr-namespace:Kyubey.Fx.Styling;assembly=Kyubey"

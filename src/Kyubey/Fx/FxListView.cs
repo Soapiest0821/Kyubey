@@ -209,7 +209,7 @@ public class FxListView<T> : ListBox, ICssTarget
                 </ControlTemplate.Triggers>
             </ControlTemplate>
             """;
-        listTemplate = (ControlTemplate)XamlReader.Parse(xaml);
+        listTemplate = (ControlTemplate)FxXaml.Parse(xaml);
         return listTemplate;
     }
 
