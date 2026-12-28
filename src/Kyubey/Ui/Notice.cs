@@ -11,11 +11,16 @@ namespace Kyubey.Ui;
 public static class Notice
 {
     /// <summary>경고 한 줄 띄우고, 닫을 때까지 기다린다</summary>
-    public static void Warn(Window? owner, string message)
+    public static void Warn(Window? owner, string message) => Show(owner, "🚨 잠깐!", message);
+
+    /// <summary>경고가 아닌 알림 한 줄을 띄우고, 닫을 때까지 기다린다</summary>
+    public static void Info(Window? owner, string message) => Show(owner, "✨ 알려줄게", message);
+
+    private static void Show(Window? owner, string heading, string message)
     {
         var popup = new FxStage();
 
-        var title = new FxLabel("🚨 잠깐!", "notice-title");
+        var title = new FxLabel(heading, "notice-title");
         var body = new FxLabel(message, "notice-message") { WrapText = true, MaxWidth = 300 };
 
         var ok = new FxButton("알겠어!", "dialog-button-primary") { IsDefault = true };

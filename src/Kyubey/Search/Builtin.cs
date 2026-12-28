@@ -12,7 +12,7 @@ public sealed class Builtin
     public static readonly Builtin Scan = new("scan", "설치된 앱 순회", "순회");
     public static readonly Builtin Settings = new("settings", "설정 (폴더 · 마도카 그림 · 할 일 색 · 투명도)", "설정", "setup");
     public static readonly Builtin Capture = new("캡쳐", "화면 잘라서 복사/검색 (Win+Alt+Z)", "캡처", "capture");
-    public static readonly Builtin Restart = new("restart", "새로 빌드해서 다시 켜기", "ㄱㄷ");
+    public static readonly Builtin Restart = new("restart", Core.Paths.RepoRoot != null ? "새로 빌드해서 다시 켜기" : "다시 켜기", "ㄱㄷ");
     public static readonly Builtin Exit = new("exit", "위젯 끄기");
     public static readonly Builtin SendFile = new("파일 송신", "폰으로 파일 보내기 (QR)");
     public static readonly Builtin ReceiveFile = new("파일 수신", "폰에서 파일 받기 (QR → 다운로드 폴더)");
@@ -25,16 +25,19 @@ public sealed class Builtin
     public static readonly Builtin Top = new("top", "많이 쓴 검색어 랭킹");
     public static readonly Builtin Patch = new("patch", "패치 노트");
     public static readonly Builtin Prompt = new("prompt", "채팅 상대 이름 · 시작 멘트 · 성격 고치기");
+    /// <summary>지금 버전을 보고 새 버전을 바로 찾는다. 업데이트를 받는 판(AppInfo.Updates)에만 있다</summary>
+    public static readonly Builtin Update = new("update", "버전 확인 · 업데이트");
 
     /// <summary>Java 판 enum 순서 그대로 — 목록에 뜨는 순서가 이걸 따른다</summary>
     public static readonly IReadOnlyList<Builtin> All = new[]
     {
         New, Edit, Scan, Settings, Capture, Restart, Exit, SendFile, ReceiveFile,
-        ClearChat, ChatPrompt, ResetLiking, Keys, Todo, Top, Patch, Prompt,
-    };
+        ClearChat, ChatPrompt, ResetLiking, Keys, Todo, Top, Patch, Prompt, Update,
+    }.Where(b => b != Update || AppInfo.Updates).ToArray();
 
     /// <summary>"/" 로 시작하게 쳤을 때 오르는 명령어들</summary>
-    public static readonly IReadOnlyList<Builtin> Slash = new[] { Top, Patch, Prompt, Todo, Keys, Settings, Restart };
+    public static readonly IReadOnlyList<Builtin> Slash = new[] { Top, Patch, Prompt, Update, Todo, Keys, Settings, Restart }
+        .Where(b => b != Update || AppInfo.Updates).ToArray();
 
     public string Keyword { get; }
     public string Label { get; }
@@ -48,7 +51,7 @@ public sealed class Builtin
     }
 
     /// <summary>슬래시로만 부르는 명령어 — 그냥 쳐선 목록에 안 오른다</summary>
-    public bool SlashOnly => this == Top || this == Patch || this == Prompt;
+    public bool SlashOnly => this == Top || this == Patch || this == Prompt || this == Update;
 
     public bool AnswersTo(string typed) => Keywords.Contains(typed);
 

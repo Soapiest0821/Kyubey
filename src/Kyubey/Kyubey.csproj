@@ -10,6 +10,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Kyubey</RootNamespace>
     <AssemblyName>Kyubey</AssemblyName>
+    <!-- 앱 버전 (/update 가 보여주고, 설치판은 이걸로 새 버전을 견준다) -->
+    <Version>4.3.0</Version>
     <!-- 모니터 배율이 달라도 흐리지 않게 -->
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- LibraryImport 가 만드는 P/Invoke 코드에 필요하다 -->

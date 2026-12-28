@@ -29,7 +29,7 @@ namespace Kyubey;
 /// 위젯 창 (Java 판 Main). 화면을 통째로 갈아끼우는 자리(root) 하나에 한 줄 검색 / 목표 쪼개기(←) / 수다(→) / 메모장(↓) 이 번갈아 선다.
 ///
 /// 입력할 때마다 결과를 다시 찾고, ↑↓ 로 고르고 Enter · 클릭으로 연다. 빈 입력창에서 ↑ 는 최근 기록.
-/// Esc 는 끄지 않고 숨긴다 (다시 부르는 건 Win+Alt+Space). 단축키를 못 걸었으면 숨겼다간 못 부르니 끈다.
+/// Esc 는 끄지 않고 숨긴다 (다시 부르는 건 Win+Alt+Space, hotkey.txt 로 바꿀 수 있다). 단축키를 못 걸었으면 숨겼다간 못 부르니 끈다.
 /// 오른쪽 아래엔 상대 그림이 서고, 그 옆에 안 읽은 말 · 쪼개 둔 목표 배지가 뜬다.
 /// F11 · 크게 펴기는 전체화면, 단축키로 여는 화면을 오로라로 고르면 화면 가운데 빛 속에 입력창만 뜬다.
 /// </summary>
@@ -1170,6 +1170,8 @@ public sealed class MainWindow : FxStage
             ShowTop();
         else if (builtin == Builtin.Patch)
             PatchNotesDialog.Show(this, fullMode);
+        else if (builtin == Builtin.Update)
+            Updater.CheckNow(this);
         else if (builtin == Builtin.New)
             AppRegisterDialog.Show(this, launcher, arg);
         else if (builtin == Builtin.Capture)
@@ -1328,12 +1330,12 @@ public sealed class MainWindow : FxStage
     private void RegisterHotkeys()
     {
         hotkeys = GlobalHotkey.Register(out var missed,
-            new GlobalHotkey.Hotkey(GlobalHotkey.VK_SPACE, "Win+Alt+Space", Toggle),
+            new GlobalHotkey.Hotkey(GlobalHotkey.OpenVk(), GlobalHotkey.OpenName(), Toggle),
             // 캡쳐는 위젯 창과 상관없이 혼자 돈다 — 위젯이 떠 있든 숨어 있든 손대지 않는다
             new GlobalHotkey.Hotkey(GlobalHotkey.VK_Z, "Win+Alt+Z", () => Capture.Start(llm)));
-        hotkeyReady = !missed.Contains("Win+Alt+Space");
+        hotkeyReady = !missed.Contains(GlobalHotkey.OpenName());
         if (!hotkeyReady)
-            SetPrompt("Win+Alt+Space 를 못 잡았어 (Java 판이 켜져 있나?) — Esc 는 끄기로 둘게");
+            SetPrompt(GlobalHotkey.OpenName() + " 를 못 잡았어 (딴 프로그램이 먼저 쓰나?) — Esc 는 끄기로 둘게");
     }
 
     /// <summary>Esc: 끄지 않고 숨긴다. 전체화면이면 설정대로 그것부터 푼다. 단축키를 못 걸었으면 끈다</summary>

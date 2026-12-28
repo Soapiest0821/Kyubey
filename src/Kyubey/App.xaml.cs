@@ -69,6 +69,7 @@ public partial class App : Application
         var window = new MainWindow();
         MainWindow = window;
         window.Show();
+        Core.Updater.Check(window);
 
         // 두 번째로 띄운 쪽이 깨우면 창을 부른다
         var signal = showSignal;

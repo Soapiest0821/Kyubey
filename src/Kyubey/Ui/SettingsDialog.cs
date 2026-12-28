@@ -291,7 +291,7 @@ public static class SettingsDialog
         var openRow = new FxVBox(6, openWidget, openAurora);
 
         var auroraTodos = new FxCheckBox("오로라에 할 일 띄우기 (안 한 건 밑에서, 끝낸 건 위에서 떠다녀)", "dialog-path-label") { IsSelected = settings.AuroraTodos };
-        var openTitle = Section("단축키로 여는 화면 (Win+Alt+Space)", () =>
+        var openTitle = Section("단축키로 여는 화면 (" + Win.GlobalHotkey.OpenName() + ")", () =>
         {
             openWidget.IsSelected = true;
             auroraTodos.IsSelected = true;

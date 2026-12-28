@@ -14,6 +14,36 @@ public sealed class GlobalHotkey : IDisposable
     public const uint VK_SPACE = 0x20;
     public const uint VK_Z = 0x5A;
 
+    /// <summary>위젯 단축키를 이 PC 에서만 바꾸는 파일 (Paths.Home). A~Y, 0~9 중 한 글자를 적는다. 없으면 Space</summary>
+    private const string OpenKeyFile = "hotkey.txt";
+
+    /// <summary>이 PC 의 위젯 단축키 글자. 바꾼 적이 없거나 쓸 수 없는 값이면 null</summary>
+    private static char? CustomOpenKey()
+    {
+        var file = System.IO.Path.Combine(Core.Paths.Home, OpenKeyFile);
+        if (!System.IO.File.Exists(file))
+            return null;
+        try
+        {
+            var key = System.IO.File.ReadAllText(file).Trim().ToUpperInvariant();
+            // Z 는 화면 자르기가 쓰고 있다
+            if (key.Length == 1 && (key[0] is >= 'A' and <= 'Y' or >= '0' and <= '9'))
+                return key[0];
+            System.Diagnostics.Debug.WriteLine("[hotkey] hotkey.txt 값을 쓸 수 없어서 Space 로 둘게: " + key);
+        }
+        catch (Exception e)
+        {
+            System.Diagnostics.Debug.WriteLine("[hotkey] hotkey.txt 를 못 읽었어: " + e.Message);
+        }
+        return null;
+    }
+
+    /// <summary>위젯 단축키의 가상 키 코드. 영문 대문자와 숫자는 글자 코드가 곧 가상 키 코드다</summary>
+    public static uint OpenVk() => CustomOpenKey() is { } key ? key : VK_SPACE;
+
+    /// <summary>위젯 단축키 이름 ("Win+Alt+Space")</summary>
+    public static string OpenName() => "Win+Alt+" + (CustomOpenKey()?.ToString() ?? "Space");
+
     /// <param name="Vk">가상 키 코드 (VK_*)</param>
     /// <param name="Name">못 걸렸을 때 누구 얘기인지 ("Win+Alt+Z")</param>
     public sealed record Hotkey(uint Vk, string Name, Action OnPress);

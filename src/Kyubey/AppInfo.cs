@@ -32,4 +32,10 @@ public static class AppInfo
 
     /// <summary>GitHub Release 로 업데이트를 찾는지 (설치판만). Kyubey 는 저장소를 pull 해서 받는다</summary>
     public const bool Updates = false;
+
+    /// <summary>업데이트를 찾는 GitHub 저장소</summary>
+    public const string Repository = "Soapiest0821/Kyubey";
+
+    /// <summary>이 판의 Release 태그 머리 (태그는 이 뒤에 1.2.3). 설치 파일은 {Name}-1.2.3.msi</summary>
+    public const string ReleaseTagPrefix = "kyubey-v";
 }
