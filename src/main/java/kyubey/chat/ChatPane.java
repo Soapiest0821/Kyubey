@@ -374,8 +374,7 @@ public class ChatPane extends BorderPane {
       "있잖아\n나 좀 심심해",
       "아직 거기 있지?");
 
-  /** 처음 열었을 때 한 줄. 지난 대화가 남아 있으면 안 한다 (켤 때마다 인사가 쌓여서) */
-  private static final String GREETING = "안녕~ 왔구나?";
+  /** 처음 열었을 때 한 줄의 기본값은 ChatProfile.defaultGreeting. 지난 대화가 남아 있으면 안 한다 (켤 때마다 인사가 쌓여서) */
 
   /** 입력칸 위에 올려둔 사진의 높이 */
   private static final double ATTACH_THUMB = 56;
@@ -526,6 +525,8 @@ public class ChatPane extends BorderPane {
 
   /** 손으로 고쳐 쓴 할 일 칭찬 안내문. 비었으면 기본값(TODO_PRAISE)이 간다 */
   private String customPraise = "";
+  /** 손으로 고쳐 쓴 시작 멘트. 비었으면 상대의 기본 멘트가 간다 */
+  private String customGreeting = "";
 
   /** 마도카가 나한테 품은 호감도. 답마다 몰래 단 표시로 오르내린다 (takeAffection) */
   private int liking;
@@ -538,6 +539,8 @@ public class ChatPane extends BorderPane {
 
   /** 지금 답을 기다리는 중인지 (기다리는 동안 Enter 를 또 눌러도 겹쳐 보내지 않게) */
   private boolean asking;
+  /** 상대가 답을 치는 동안 맨 아래 뜨는 '…' 말풍선 (showWaiting). 없으면 null */
+  private HBox waitingRow;
 
   /** 답을 못 받고 남은 내 말이 있는지. 다음 포커스 때 이걸 보고 다시 던진다 */
   private boolean pending;
@@ -811,6 +814,7 @@ public class ChatPane extends BorderPane {
     customNudge = written.nudge;
     customTodo = written.todo;
     customPraise = written.praise;
+    customGreeting = written.greeting;
 
     Presence.Snapshot seen = presence.load();
     readAt = seen.readAt;
@@ -1030,7 +1034,7 @@ public class ChatPane extends BorderPane {
     ChatAvatar.refresh(profile, side::refreshMembers);
     if (!greeted) {
       greeted = true;
-      addLine(GREETING, false);
+      addLine(fill(greeting()), false);
     }
     // 나가 있는 사이에 붙은 말은 화면 밖에서 그려졌다. 그때 내려둔 자리는 씬이 없어서
     // 안 먹혔을 수 있으니, 들어오는 김에 한 번 더 내려 마지막 말이 눈앞에 오게 한다.
@@ -1070,6 +1074,7 @@ public class ChatPane extends BorderPane {
     affection.clearHistory(liking);
 
     asking = false;
+    hideWaiting();
     folding = false;
     pending = false;
     queued = false;
@@ -1276,6 +1281,7 @@ public class ChatPane extends BorderPane {
     snapshot.nudge = customNudge;
     snapshot.todo = customTodo;
     snapshot.praise = customPraise;
+    snapshot.greeting = customGreeting;
     prompt.save(snapshot);
   }
 
@@ -1326,6 +1332,7 @@ public class ChatPane extends BorderPane {
     era++;
     silenceClock.stop();
     asking = false;
+    hideWaiting();
     folding = false;
     queued = false;
   }
@@ -1339,6 +1346,21 @@ public class ChatPane extends BorderPane {
   /** 마도카 말이 붙을 때마다 불린다. 띄울지 말지(창을 보고 있는지)는 받는 쪽이 고른다 */
   public void setOnMadoka(Consumer<String> listener) {
     onMadoka = listener;
+  }
+
+  /** 지금 쓰는 시작 멘트 ({이름} 은 그대로) — 고쳐 쓴 게 없으면 이 상대의 기본 멘트 */
+  public String greeting() {
+    return customGreeting.isBlank() ? defaultGreeting() : customGreeting;
+  }
+
+  public String defaultGreeting() {
+    return profile.defaultGreeting();
+  }
+
+  /** 시작 멘트를 갈아끼운다. 대화가 빈 상대를 처음 열 때부터 먹는다 */
+  public void setGreeting(String text) {
+    customGreeting = customized(text, defaultGreeting());
+    savePrompt();
   }
 
   public String nudgeGuide() {
@@ -1775,6 +1797,7 @@ public class ChatPane extends BorderPane {
     String pictureDir = profile.path(ChatImage.DIR);
     int startedIn = era;
     asking = true;
+    showWaiting();
 
     Task<WebPicture.Reply> task = new Task<>() {
       @Override
@@ -1847,6 +1870,7 @@ public class ChatPane extends BorderPane {
    */
   private void settleQueued() {
     asking = false;
+    hideWaiting();
     if (queued)
       pending = true;
     queued = false;
@@ -2108,6 +2132,7 @@ public class ChatPane extends BorderPane {
     if (startedIn != era)
       return;
 
+    hideWaiting();
     addLine(bubbles.get(index), false, index == 0 ? firstAt : System.currentTimeMillis() - earlierMs, note);
 
     if (index + 1 >= bubbles.size()) {
@@ -2136,6 +2161,8 @@ public class ChatPane extends BorderPane {
       say(bubbles, index + 1, startedIn, earlierMs, note, firstAt);
       return;
     }
+    // 아직 할 말이 남았으니 뜸 들이는 동안 '…' 를 도로 띄운다 — 안 띄우면 끝난 줄 알고 말을 걸게 돼서
+    showWaiting();
     String next = bubbles.get(index + 1);
     long bytes = next.getBytes(StandardCharsets.UTF_8).length;
     PauseTransition gap = new PauseTransition(Duration.millis(bytes * typingMsPerByte));
@@ -2861,6 +2888,10 @@ public class ChatPane extends BorderPane {
       lastDrawn = line;
     }
 
+    // 기다림 표시는 늘 맨 아래
+    if (waitingRow != null)
+      log.getChildren().add(waitingRow);
+
     if (toBottom)
       scrollToBottom();
   }
@@ -2926,6 +2957,9 @@ public class ChatPane extends BorderPane {
       return;
     }
 
+    // 기다림 표시는 잠깐 떼었다가 새 줄 밑에 다시 붙인다 (늘 맨 아래)
+    if (waitingRow != null)
+      log.getChildren().remove(waitingRow);
     LocalDateTime when = when(line);
     if (prev != null && !endsGroup(List.of(prev, line), 0)) {
       HBox again = bubble(prev, null, prev.mine ? theirsDrawn : theirsDrawn - 1);
@@ -2942,6 +2976,8 @@ public class ChatPane extends BorderPane {
     if (!line.mine)
       theirsDrawn++;
     lastDrawn = line;
+    if (waitingRow != null)
+      log.getChildren().add(waitingRow);
     // 다시 그릴 때 (render) 이어 붙인 줄 때문에 앞쪽이 잘려 나가지 않게
     drawLimit++;
 
@@ -3027,6 +3063,25 @@ public class ChatPane extends BorderPane {
    * 시각(at)은 말풍선 안쪽 — 내 말은 왼쪽, 마도카 말은 오른쪽 — 에 아래를 맞춰 작게 붙는다.
    * null 이면 시각 없이 말풍선만 (같은 분에 이어지는 줄, 그리고 기다림 표시).
    */
+  /** 상대가 답을 치는 중이라는 '…' 말풍선을 맨 아래 띄운다. 이미 떠 있으면 그대로 */
+  private void showWaiting() {
+    if (waitingRow != null)
+      return;
+    Label dots = new Label("…");
+    dots.getStyleClass().addAll("chat-bubble", "chat-theirs", Theme.chatCycleClass(theirsDrawn));
+    waitingRow = new HBox(dots);
+    waitingRow.setAlignment(Pos.BOTTOM_LEFT);
+    log.getChildren().add(waitingRow);
+    scrollToBottom();
+  }
+
+  private void hideWaiting() {
+    if (waitingRow == null)
+      return;
+    log.getChildren().remove(waitingRow);
+    waitingRow = null;
+  }
+
   private HBox bubble(ChatHistory.Line line, LocalDateTime at, int theirsIndex) {
     boolean mine = line.mine;
     Region picture = line.image == null ? null : ChatImage.bubble(line);

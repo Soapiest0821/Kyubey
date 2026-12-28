@@ -48,6 +48,11 @@ public final class AffectionDialog {
   /** 올해가 아니면 연도까지 짧게 */
   private static final DateTimeFormatter YEAR_WHEN = DateTimeFormatter.ofPattern("yyyy.M.d. a h:mm", Locale.KOREAN);
 
+  /** 바뀐 만큼 칸의 가장 좁은 폭 */
+  private static final double MIN_DELTA_WIDTH = 28;
+  /** 바뀐 만큼 글자 하나당 폭 — 목록 글자(13px 굵게)보다 조금 넉넉하게 */
+  private static final double DELTA_CHAR_WIDTH = 10;
+
   private AffectionDialog() {
   }
 
@@ -79,6 +84,9 @@ public final class AffectionDialog {
     list.getStyleClass().add("dialog-alias-list");
     list.getItems().setAll(newestFirst);
     list.setPlaceholder(new Label("아직 오르내린 적이 없어"));
+    // 바뀐 만큼 칸은 줄마다 같은 폭으로 — 제일 긴 숫자가 다 보이고 이유가 나란히 시작하게
+    int longest = history.stream().mapToInt(c -> signed(c.delta).length()).max().orElse(0);
+    double deltaWidth = Math.max(MIN_DELTA_WIDTH, longest * DELTA_CHAR_WIDTH);
     list.setCellFactory(v -> new ListCell<>() {
       {
         // 칸이 제 글자 폭을 주장하지 않게 — 안 그러면 목록이 좌우 스크롤을 단다
@@ -94,7 +102,7 @@ public final class AffectionDialog {
       protected void updateItem(Affection.Change change, boolean empty) {
         super.updateItem(change, empty);
         setText(null);
-        setGraphic(empty || change == null ? null : row(change, revealed.test(change), this));
+        setGraphic(empty || change == null ? null : row(change, revealed.test(change), this, deltaWidth));
       }
     });
     VBox.setVgrow(list, Priority.ALWAYS);
@@ -131,10 +139,10 @@ public final class AffectionDialog {
   }
 
   /** 목록 한 줄: "+2  헤헤 고민 들어줘서 고마워!        10월 12일 오후 3:04" — 이유가 길면 여러 줄로 */
-  private static HBox row(Affection.Change change, boolean revealed, ListCell<?> cell) {
-    Label delta = new Label((change.delta > 0 ? "+" : "") + change.delta);
+  private static HBox row(Affection.Change change, boolean revealed, ListCell<?> cell, double deltaWidth) {
+    Label delta = new Label(signed(change.delta));
     delta.getStyleClass().add(change.delta > 0 ? "liking-up" : "liking-down");
-    delta.setMinWidth(28);
+    delta.setMinWidth(deltaWidth);
 
     String text = !revealed ? "🔒 아직 잠겨 있어"
         : change.reason == null || change.reason.isBlank() ? "(말 없이)" : change.reason;
@@ -158,6 +166,11 @@ public final class AffectionDialog {
     HBox row = new HBox(8, delta, reason, when);
     row.setAlignment(Pos.BASELINE_LEFT);
     return row;
+  }
+
+  /** 바뀐 만큼을 글자로 — 오른 건 + 를 붙인다 */
+  private static String signed(int delta) {
+    return (delta > 0 ? "+" : "") + delta;
   }
 
   private static String format(long at) {

@@ -22,5 +22,9 @@
   "나무위키" : {
     "home" : "https://namu.wiki",
     "search" : "https://namu.wiki/w/%s"
+  },
+  "백준" : {
+    "home" : "https://acmicpc.net/group/workbook/18099",
+    "search" : "https://acmicpc.net/problem/%s"
   }
 }
