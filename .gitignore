@@ -65,3 +65,10 @@ src/main/resources/json/partners/
 .vscode/
 .claude/settings.local.json
 
+
+# C# 판 빌드 산출물
+dotnet/**/bin/
+dotnet/**/obj/
+dotnet/restart.log
+dotnet/build.log
+dotnet/crash.log

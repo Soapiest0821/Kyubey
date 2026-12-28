@@ -1,0 +1,18 @@
+<Application x:Class="Kyubey.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             ShutdownMode="OnExplicitShutdown">
+    <Application.Resources>
+        <!-- 테마 색은 Theme.Apply 가 갈아끼운다. 여긴 처음 그릴 때 쓰는 핑크 기본값 -->
+        <SolidColorBrush x:Key="WindowBackground" Color="#80FFB5D9" />
+        <SolidColorBrush x:Key="WindowBorder" Color="#33FFFFFF" />
+        <SolidColorBrush x:Key="ListBackground" Color="#4DFFB5D9" />
+        <SolidColorBrush x:Key="ListBorder" Color="#99FFB5D9" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#FF69A0" />
+        <SolidColorBrush x:Key="AccentBorder" Color="#CCFF69A0" />
+        <SolidColorBrush x:Key="TextBrush" Color="#4A2C3A" />
+        <SolidColorBrush x:Key="HintBrush" Color="#804A2C3A" />
+        <SolidColorBrush x:Key="HoverBrush" Color="#80FFFFFF" />
+        <FontFamily x:Key="UiFont">Malgun Gothic</FontFamily>
+    </Application.Resources>
+</Application>
