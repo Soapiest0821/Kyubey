@@ -5,7 +5,7 @@
 - Made by 99% 클로드 코드, 1% 구글링
 - 채팅 프롬프트 기본은 애니 [마마마](https://namu.wiki/w/%EB%A7%88%EB%B2%95%EC%86%8C%EB%85%80%20%EB%A7%88%EB%8F%84%EC%B9%B4%E2%98%86%EB%A7%88%EA%B8%B0%EC%B9%B4)의 마도카
 - 저작권 이슈로 일러스트를 같이 배포하진 못함
-- 난 `src\main\resources\img\마도카.png`에 넣어서 씀 (`설정` 에서 아무 그림이나 골라 세울 수도 있다)
+- 난 `src\Kyubey\Assets\img\마도카.png`에 넣어서 씀 (`설정` 에서 아무 그림이나 골라 세울 수도 있다)
 - 세팅하기 불친절할거임
 
 ## 윈도우 전용
@@ -103,7 +103,7 @@
 | ------------------------------ | --------------------------------------------------------------------------------------- |
 | 설정 (테마 · 캐릭터 · 폴더 …)  | `settings` 또는 `설정`, `setup` — 처음 켤 때 한 번 저절로 뜬다                          |
 | Gemini 키 넣고 빼기 (`.env`)   | `keys` — 키마다 마지막 결과가 🟢 성공 🟡 서버 오류 🔴 한도 초과 ⚫ 못 쓰는 키 로 붙는다 |
-| 새로 빌드해서 다시 켜기 / 끄기 | `restart` (`ㄱㄷ`) / `exit`                                                             |
+| 새로 빌드해서 다시 켜기 / 끄기 | `restart` (`ㄱㄷ`) / `exit` — 빌드 기록은 `restart.log`                                 |
 
 > 처음 켜면 설정 창이 떠서, 폴더 이름만 쳐도 열 수 있게 훑어둘 폴더를 고른다. 앱은 시작 메뉴에서 알아서 찾고, 빠진 건 `new` 로 넣는다.
 
@@ -171,8 +171,7 @@
 ## 필요한 것
 
 - Windows 10/11
-- JDK 21 이상
-- Maven 3.8 이상 (`mvn` 이 PATH 에 있어야 한다)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) (`dotnet` 이 PATH 에 있거나 기본 자리에 깔려 있어야 한다)
 - (선택) Gemini API 키 — 목표 쪼개기, 수다, 캡쳐 OCR 에 쓴다. 없어도 런처 기능은 돈다
 
 ## 설치
@@ -180,11 +179,15 @@
 ```bat
 git clone <저장소 주소> Kyubey
 cd Kyubey
-mvn clean javafx:run
+run.bat
 ```
 
+`run.bat` 은 `src\Kyubey` 를 빌드하고 (바뀐 게 없으면 몇 초) 위젯을 띄운다. 빌드 기록은 `build.log`.
 처음 켤 때 설치된 앱 목록(`installed.json`)을 한 번 훑어서 만든다. 기록 파일들
 (`chat.json`, `history.json` 등)은 없으면 알아서 새로 생긴다.
+
+> Java 판에서 넘어왔으면 그냥 켜면 된다. 예전 기록 자리(`src\main\resources\json`)에 남은 것들을 처음 켤 때 `data\` 로 옮긴다.
+> Java 판 마지막 모습은 `java-final` 태그에 남아 있다.
 
 ### 1. Gemini 키 (`.env`)
 
@@ -220,17 +223,17 @@ GEMINI_PROVIDER=google
 
 ## 내 것으로 채우기
 
-등록한 것들은 `src/main/resources/json/` 에 있다. `new` / `edit` 로 위젯 안에서 고치면 되고,
+등록한 것들은 `data/` 에 있다. `new` / `edit` 로 위젯 안에서 고치면 되고,
 파일을 직접 고쳐도 된다.
 
 | 파일                        | 담는 것                                                                                                  | 저장소    |
 | --------------------------- | -------------------------------------------------------------------------------------------------------- | --------- |
 | `apps.json`                 | 이름 → 실행 파일/바로가기 경로                                                                           | 안 올라감 |
-| `sites.json`                | 이름 → 검색도 되는 사이트 주소                                                                           | 올라감    |
+| `sites.json`                | 이름 → 검색도 되는 사이트 주소 (처음엔 `src/Kyubey/Assets/seed/` 의 것을 깔아 준다)                      | 안 올라감 |
 | `bookmarks.json`            | 이름 → 열기만 하는 사이트 주소 (`search` 없음)                                                           | 안 올라감 |
 | `aliases.json`              | 딴 이름 → 등록해둔 것 (`yt` → 유튜브)                                                                    | 안 올라감 |
 | `cmds.json`                 | 이름 → 폴더에서 돌릴 명령                                                                                | 안 올라감 |
-| `editors.json`              | 쓰는 에디터                                                                                              | 올라감    |
+| `editors.json`              | 쓰는 에디터 (처음엔 `src/Kyubey/Assets/seed/` 의 것을 깔아 준다)                                         | 안 올라감 |
 | `installed.json`            | 이 컴퓨터에 깔린 앱 (`scan` 으로 새로 훑는다)                                                            | 안 올라감 |
 | `dirs.json`                 | 폴더 이름 → 경로                                                                                         | 안 올라감 |
 | `settings.json`             | `설정` 창에서 고른 것                                                                                    | 안 올라감 |
@@ -254,37 +257,47 @@ GEMINI_PROVIDER=google
 `유튜브`, `나무위키`, `구글`, `네이버`, `깃허브`, `쿼라`.
 
 `yt`, `namu` 같은 짧은 이름은 `aliases.json` 에 적는 거라 처음엔 비어 있다. `new` 로 딴 이름을 붙이면 된다.
-`apps.json`·`cmds.json`·`aliases.json` 은 쓰는 사람마다 달라서 저장소에 올리지 않는다. 없으면 빈 채로 시작한다.
-"안 올라감" 인 파일들은 빌드할 때 jar 에도 안 들어간다.
+`data/` 는 통째로 저장소에 올리지 않는다. 없으면 빈 채로 시작한다.
 
-위젯은 이 파일들을 **실행 위치 기준 상대 경로**로 읽고 쓴다. 그래서 항상 프로젝트 루트에서
-`mvn javafx:run` 으로 띄운다 (`run.bat` 이 그렇게 한다).
+위젯은 exe 에서 위로 올라가며 저장소 뿌리(`src\Kyubey\Kyubey.csproj` 가 있는 곳)를 찾아 그 밑 `data\` 를 쓴다.
+`.env` · `restart.log` · `crash.log` 도 저장소 뿌리에 둔다. 딴 데 기록을 두고 시험하려면 `KYUBEY_DATA` 에 폴더를 넣는다
+(그 폴더에 `.env`, 그 밑 `json\` 에 기록).
 
 ## 알아둘 것
 
 - **파일 주고받기**는 창이 떠 있는 동안만 같은 네트워크에 임시 웹서버를 연다. 주소에 매번 새로
   뽑은 토큰이 붙어서, 토큰이 안 맞으면 404 다. 창을 닫으면 서버도 내려간다.
-  Windows 방화벽이 처음에 Java 를 허용할지 물으면 "개인 네트워크" 만 허용하면 된다.
+  Windows 방화벽이 처음에 Kyubey 를 허용할지 물으면 "개인 네트워크" 만 허용하면 된다.
 - **구글 렌즈 검색**은 공식 API 가 아니라 브라우저로 폼을 넘기는 방식이라 언젠가 막힐 수 있다.
   막히면 그림은 이미 클립보드에 있으니 렌즈 페이지에서 `Ctrl+V` 하면 된다.
 - **캡쳐**는 위젯 창을 숨기지 않는다. 위젯이 안 찍히게 하려면 `Esc` 로 내리고 부른다.
-- **윈도우 알림**을 띄우려고 트레이에 위젯 아이콘이 하나 선다. 알림 이름이 "OpenJDK Platform Binary" 대신
+- **윈도우 알림**을 띄우려고 트레이에 위젯 아이콘이 하나 선다. 알림 이름이
   Kyubey 로 뜨게 `HKCU\Software\Classes\AppUserModelId` 에 이름과 아이콘을 적어둔다 (관리자 권한 필요 없음).
+- 화면 하나가 예외로 엎어져도 위젯은 안 꺼지고 `crash.log` 에 남긴다.
+
+## 개발용
+
+```
+Kyubey.exe --render <png> [chat|goal|notepad]   # 화면 하나를 창 없이 그려 PNG 로 (LLM 은 안 부른다)
+Kyubey.exe --selftest <보고서>                   # CSS 엔진 · 데이터 읽기 확인
+```
+
+QR 은 [QRCoder](https://github.com/codebude/QRCoder) (MIT) 로 그린다.
 
 ## 폰트 라이선스
 
 글꼴은 [Pretendard](https://github.com/orioncactus/pretendard) v1.3.9 (OTF 9굵기) 를
-`src/main/resources/style/fonts/` 에 같이 넣어 배포한다.
+`src/Kyubey/Assets/style/fonts/` 에 같이 넣어 배포한다.
 
 > Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard), with Reserved Font Name 'Pretendard'.
 >
 > This Font Software is licensed under the SIL Open Font License, Version 1.1.
 
-전문은 [`src/main/resources/style/fonts/Pretendard-OFL.txt`](src/main/resources/style/fonts/Pretendard-OFL.txt) 에 있다.
+전문은 [`src/Kyubey/Assets/style/fonts/Pretendard-OFL.txt`](src/Kyubey/Assets/style/fonts/Pretendard-OFL.txt) 에 있다.
 
-이모지는 JavaFX 가 윈도우에서 컬러 이모지 폰트를 못 그려서, [Noto Emoji](https://github.com/googlefonts/noto-emoji) 의
-72px PNG (`2D/png/72`) 를 `src/main/resources/emoji/` 에 넣어 그림으로 갈아 끼운다 (`kyubey.ui.Emoji`).
+이모지는 WPF 가 윈도우 컬러 이모지 폰트를 흑백으로만 그려서, [Noto Emoji](https://github.com/googlefonts/noto-emoji) 의
+72px PNG (`2D/png/72`) 를 `src/Kyubey/Assets/emoji/` 에 넣어 그림으로 갈아 끼운다 (`Ui/Emoji.cs`).
 
 > Copyright 2013 Google LLC — Apache License, Version 2.0
 
-전문은 [`src/main/resources/emoji/NotoEmoji-LICENSE.txt`](src/main/resources/emoji/NotoEmoji-LICENSE.txt) 에 있다.
+전문은 [`src/Kyubey/Assets/emoji/NotoEmoji-LICENSE.txt`](src/Kyubey/Assets/emoji/NotoEmoji-LICENSE.txt) 에 있다.
