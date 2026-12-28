@@ -146,16 +146,25 @@ public sealed class SpacingPanel : Panel
         var children = Visible.ToList();
         double main = 0, cross = 0;
         var crossAvail = Vertical ? available.Width : available.Height;
-        var mainAvail = double.PositiveInfinity;
-        foreach (var child in children)
+        var limitAvail = Vertical ? available.Height : available.Width;
+        var growers = children.Where(FxBox.GetGrow).ToList();
+        var spacing = Spacing * Math.Max(0, children.Count - 1);
+        // 원하는 크기는 끝없는 자리에서 잰다 (JavaFX 의 pref). 단 늘어나는 칸(grow)은 나머지 칸이 쓰고 남은 자리로 잰다 —
+        // 그 안의 스크롤 판을 끝없는(또는 실제보다 넓은) 자리로 쟀다가 밑에서 줄여 다시 재면, 잴 때마다 스크롤바가
+        // 꺼졌다 켜지며 서로를 다시 재게 만들어 레이아웃이 끝없이 돈다 (목표 화면이 그릴 때마다 0.5초씩 굳었다)
+        void MeasureChild(UIElement child, double mainAvail)
         {
             child.Measure(Vertical ? new Size(crossAvail, mainAvail) : new Size(mainAvail, crossAvail));
             var d = child.DesiredSize;
             main += Vertical ? d.Height : d.Width;
             cross = Math.Max(cross, Vertical ? d.Width : d.Height);
         }
-        if (children.Count > 1)
-            main += Spacing * (children.Count - 1);
+        foreach (var child in children.Where(c => !FxBox.GetGrow(c)))
+            MeasureChild(child, double.PositiveInfinity);
+        var left = double.IsInfinity(limitAvail) ? double.PositiveInfinity : Math.Max(0, limitAvail - main - spacing);
+        foreach (var child in growers)
+            MeasureChild(child, double.IsInfinity(left) ? left : left / growers.Count);
+        main += spacing;
 
         // 자리가 모자라면 JavaFX 처럼 줄여서 다시 잰다 — 늘어나는 칸(grow)부터 최소 크기까지, 그래도 모자라면 나머지도 고르게.
         // WPF 는 잰 크기보다 작게 놓지 않고 잘라버려서, 스크롤 판처럼 속이 큰 게 옆 칸들을 창 밖으로 밀어낸다
@@ -183,7 +192,10 @@ public sealed class SpacingPanel : Panel
             for (var i = 0; i < children.Count; i++)
             {
                 var child = children[i];
-                child.Measure(Vertical ? new Size(crossAvail, lens[i]) : new Size(lens[i], crossAvail));
+                // 안 줄인 칸은 다시 재지 않는다 — 잴 자리가 바뀌면 그 안의 스크롤 판이 또 흔들린다
+                var had = Vertical ? child.DesiredSize.Height : child.DesiredSize.Width;
+                if (Math.Abs(had - lens[i]) > 0.5)
+                    child.Measure(Vertical ? new Size(crossAvail, lens[i]) : new Size(lens[i], crossAvail));
                 var d = child.DesiredSize;
                 main += Vertical ? d.Height : d.Width;
                 cross = Math.Max(cross, Vertical ? d.Width : d.Height);

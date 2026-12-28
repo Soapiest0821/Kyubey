@@ -104,6 +104,7 @@ public sealed class MainWindow : FxStage
     private bool auroraOn;
     private readonly FxStack auroraBox = new();
     private readonly AuroraTodos auroraTodos;
+    private readonly FxStage auroraWindow;
     private bool mascotFloating;
     /// <summary>화면을 덮고 있는지 (전체화면 · 오로라). 덮기 전 창 자리를 들고 있다</summary>
     private bool covering;
@@ -194,7 +195,7 @@ public sealed class MainWindow : FxStage
         };
         todoPane.OnOpen = () =>
         {
-            TodoDialog.Show(this, todoPane, fullMode);
+            TodoDialog.Show(Front, todoPane, fullMode);
             todoPane.Refresh();
         };
         todoPane.OnDone = (todo, milestone) => chatPane!.PraiseTodo(TodoText(todo) + milestone switch
@@ -220,6 +221,7 @@ public sealed class MainWindow : FxStage
         Css.Add(auroraBox, "full-glow");
         auroraBox.HorizontalAlignment = HorizontalAlignment.Center;
         auroraBox.VerticalAlignment = VerticalAlignment.Center;
+        auroraWindow = BuildAuroraWindow();
 
         Css.Add(root, "widget-root");
         root.Top = topBox;
@@ -239,7 +241,7 @@ public sealed class MainWindow : FxStage
         });
         goalPane.OnSplit = (goalId, nodeId, title, message) =>
         {
-            var looking = IsVisible && IsActive && WindowState != WindowState.Minimized;
+            var looking = Shown && Focused && Front.WindowState != WindowState.Minimized;
             if (looking && root.Center == goalPane && goalPane.Showing(goalId))
                 return;
             ShowSplit(new[] { goalId, nodeId });
@@ -303,30 +305,11 @@ public sealed class MainWindow : FxStage
         // ── 키 (창 전체) ──
         PreviewKeyDown += OnWindowKey;
         // Esc 안전망 — 화면들이 먼저 받고, 아무도 안 받았을 때만 (FxStage 가 거품 끝에서 부른다)
-        OnEscape = () =>
-        {
-            if (EscFull())
-                return true;
-            if (root.Center == notepadPane)
-                notepadPane.Exit();
-            else if (root.Center == chatPane || root.Center == goalPane)
-                ShowHome();
-            else
-                Escape();
-            return true;
-        };
+        OnEscape = HandleEscape;
 
         // 타이틀바가 없으니 빈 데 아무 데나 잡고 끈다. 덮고 있으면 창 대신 판을 잠깐 옮긴다
-        WindowDrag.MakeDraggable(this, root, () => auroraOn ? auroraBox : root, () => covering);
-        root.PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            historyPopup.Hide();
-            if (!auroraOn || !ReferenceEquals(e.OriginalSource, root) && !ReferenceEquals(e.OriginalSource, root.Child))
-                return;
-            e.Handled = true;
-            if (hotkeyReady)
-                HideWidget();
-        };
+        WindowDrag.MakeDraggable(this, root, () => root, () => covering);
+        root.PreviewMouseLeftButtonDown += (_, _) => historyPopup.Hide();
 
         // Win+화살표로 최대화되면 투명 창이 엉망이 되니 되돌린다. 덮지 않을 땐 창 크기도 제자리로
         StateChanged += (_, _) =>
@@ -347,7 +330,13 @@ public sealed class MainWindow : FxStage
 
         Activated += (_, _) => OnActivated();
         Deactivated += (_, _) => OnDeactivated();
-        SourceInitialized += (_, _) => RegisterHotkeys();
+        SourceInitialized += (_, _) =>
+        {
+            RegisterHotkeys();
+            // 오로라로 시작하면 위젯 창은 오로라 창과 맞바꿀 때까지 감춰 둔다 (잠깐 비치지 않게)
+            if (Settings.Load().IsHotkeyAurora)
+                Native.Cloak(new WindowInteropHelper(this).Handle, true);
+        };
         Loaded += (_, _) =>
         {
             var look = Settings.Load();
@@ -367,10 +356,25 @@ public sealed class MainWindow : FxStage
         };
         Closed += (_, _) =>
         {
+            closingAll = true;
+            auroraWindow.Close();
             hotkeys?.Dispose();
             notify.Dispose();
         };
         PlaceBeside();
+    }
+
+    private bool HandleEscape()
+    {
+        if (EscFull())
+            return true;
+        if (root.Center == notepadPane)
+            notepadPane.Exit();
+        else if (root.Center == chatPane || root.Center == goalPane)
+            ShowHome();
+        else
+            Escape();
+        return true;
     }
 
     private static string TodoText(TodoStore.Todo todo) =>
@@ -380,6 +384,9 @@ public sealed class MainWindow : FxStage
 
     private void OnActivated()
     {
+        // 두 창을 맞바꾸느라 옮겨 온 포커스면 새로 들어온 게 아니다
+        if (swapping && swapFromActive)
+            return;
         todoPane.Refresh();
         var overdue = todoPane.Overdue().Select(t => t.Content + " (" + t.Category + ", " + t.OverdueSince + "부터)").ToList();
         chatPane.RemindTodos(todoPane.Day, overdue);
@@ -388,6 +395,8 @@ public sealed class MainWindow : FxStage
 
     private void OnDeactivated()
     {
+        if (swapping)
+            return;
         chatPane.WidgetFocused(false);
         if (historyUp)
             HideResults();
@@ -396,7 +405,7 @@ public sealed class MainWindow : FxStage
         // 빛 밖 클릭은 뒤 창으로 빠지니, 그 창으로 포커스가 넘어가면 닫는다. 우리 창으로 옮겨간 거면 그대로 둔다
         Dispatcher.BeginInvoke(() =>
         {
-            if (!auroraOn || !IsVisible || IsActive)
+            if (!auroraOn || swapping || !auroraWindow.IsVisible || auroraWindow.IsActive)
                 return;
             if (Application.Current.Windows.Cast<Window>().Any(w => w.IsActive))
                 return;
@@ -570,7 +579,8 @@ public sealed class MainWindow : FxStage
         ApplyFull();
     }
 
-    private bool AtHome => root.Top == topBox || root.Center == auroraBox;
+    /// <summary>한 줄 검색 화면(기본 위젯이든 오로라든)에 있는지 — 딴 화면은 root 가운데에 선다</summary>
+    private bool AtHome => root.Center == null;
 
     private void LeaveAurora()
     {
@@ -605,21 +615,19 @@ public sealed class MainWindow : FxStage
         var home = aurora;
         auroraOn = home;
         ResetDrag();
-        if (AtHome && home != (root.Center == auroraBox))
+        // 입력창 줄(topBox)은 오로라면 오로라 창의 빛 판으로, 아니면 위젯 창 맨 위로
+        var inAurora = topBox.Parent == auroraBox.Grid;
+        if (AtHome && home && !inAurora)
         {
             root.Top = null;
-            root.Center = null;
-            auroraBox.Children.Clear();
-            if (home)
-            {
+            if (!auroraBox.Children.Contains(auroraTodos))
                 auroraBox.Children.Add(auroraTodos);
-                auroraBox.Children.Add(topBox);
-                root.Center = auroraBox;
-            }
-            else
-            {
-                root.Top = topBox;
-            }
+            auroraBox.Children.Add(topBox);
+        }
+        else if (AtHome && !home && inAurora)
+        {
+            auroraBox.Children.Remove(topBox);
+            root.Top = topBox;
         }
         auroraTodos.Visibility = home && Settings.Load().AuroraTodos ? Visibility.Visible : Visibility.Collapsed;
         var width = home ? FullInputWidth : InputWidth;
@@ -631,7 +639,6 @@ public sealed class MainWindow : FxStage
             PlaceList(false);
         topBox.HorizontalAlignment = home ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         topBox.VerticalAlignment = home ? VerticalAlignment.Center : VerticalAlignment.Top;
-        Css.Toggle(root, "full-dim", home);
         SyncTodoRow();
 
         var chat = fullMode && screen == chatPane;
@@ -651,7 +658,9 @@ public sealed class MainWindow : FxStage
 
         mascotCovered = home || (fullMode && !chat && !AtHome);
         HideMascot(mascotHidden);
-        Cover(fullMode || home);
+        Cover(fullMode);
+        if (Shown)
+            Present(Front);
     }
 
     /// <summary>창이 지금 모니터를 통째로 덮거나, 원래 크기 · 자리로 돌아간다</summary>
@@ -659,29 +668,198 @@ public sealed class MainWindow : FxStage
     {
         if (!IsLoaded || covering == on)
             return;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var target = PresentationSource.FromVisual(this)?.CompositionTarget;
+        var from = target?.TransformFromDevice ?? Matrix.Identity;
+        var to = target?.TransformToDevice ?? Matrix.Identity;
         if (on)
         {
             normalAt = new Point(Left, Top);
-            var hwnd = new WindowInteropHelper(this).Handle;
             var bounds = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
-            var from = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
-            var topLeft = from.Transform(new Point(bounds.Left, bounds.Top));
-            var size = from.Transform(new Point(bounds.Width, bounds.Height));
             covering = true;
-            Left = topLeft.X;
-            Top = topLeft.Y;
-            Width = size.X;
-            Height = size.Y;
+            MoveTo(new Rect(from.Transform(new Point(bounds.Left, bounds.Top)), from.Transform(new Point(bounds.Width, bounds.Height))));
         }
         else
         {
             covering = false;
-            Width = WindowWidth;
-            Height = WindowHeight;
-            Left = normalAt.X;
-            Top = normalAt.Y;
+            MoveTo(new Rect(normalAt, new Size(WindowWidth, WindowHeight)));
+        }
+
+        // Left · Top · Width · Height 를 하나씩 바꾸면 창이 모니터 왼쪽 위로 먼저 튀었다가 커진다 — 한 번에 옮긴다.
+        // 투명 창이라 새 크기로 다시 그려질 때까지 옛 모습 조각이 남으니, 그동안은 감춰 둔다
+        void MoveTo(Rect r)
+        {
+            var shown = IsVisible;
+            if (shown)
+                Native.Cloak(hwnd, true);
+            var at = to.Transform(r.TopLeft);
+            var size = to.Transform(new Point(r.Width, r.Height));
+            Native.SetWindowPos(hwnd, IntPtr.Zero, (int)Math.Round(at.X), (int)Math.Round(at.Y),
+                (int)Math.Round(size.X), (int)Math.Round(size.Y), Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+            Left = r.Left;
+            Top = r.Top;
+            Width = r.Width;
+            Height = r.Height;
+            if (shown)
+                UncloakWhenDrawn(hwnd);
         }
     }
+
+    private int cloakTicket;
+
+    /// <summary>옮긴 뒤 새 모습이 그려지면 다시 보인다. 연달아 옮기면 마지막 것만 푼다</summary>
+    private void UncloakWhenDrawn(IntPtr hwnd)
+    {
+        var ticket = ++cloakTicket;
+        AfterDrawn(() =>
+        {
+            if (ticket != cloakTicket)
+                return;
+            Native.Cloak(hwnd, false);
+        });
+    }
+
+    /// <summary>
+    /// 지금 바꾼 모습이 화면에 그려진 뒤에 부른다. 창을 띄우거나 옮긴 직후엔 밀린 Rendering 이 몰려 오는데
+    /// (그림은 아직 옛 모습), 그런 건 빼고 제 박자로 온 프레임을 두 번 센다. 0.5초가 지나도 못 셌으면 그냥 부른다
+    /// </summary>
+    private static void AfterDrawn(Action then)
+    {
+        var frames = 0;
+        var since = Stopwatch.StartNew();
+        var last = TimeSpan.Zero;
+        EventHandler? tick = null;
+        tick = (_, _) =>
+        {
+            var now = since.Elapsed;
+            var bunched = now - last < TimeSpan.FromMilliseconds(5);
+            last = now;
+            var late = now >= TimeSpan.FromMilliseconds(500);
+            if (!late && (bunched || ++frames < 2))
+                return;
+            CompositionTarget.Rendering -= tick;
+            then();
+        };
+        CompositionTarget.Rendering += tick;
+    }
+
+    // ── 오로라 창 ──
+
+    /// <summary>지금 앞에 서야 할 창 — 오로라면 오로라 창, 아니면 위젯 창. 대화 상자도 이 창 위에 띄운다</summary>
+    private FxStage Front => auroraOn ? auroraWindow : this;
+
+    /// <summary>위젯이 (어느 창으로든) 떠 있는지</summary>
+    private bool Shown => IsVisible || auroraWindow.IsVisible;
+
+    /// <summary>위젯의 (어느 창이든) 포커스를 쥐고 있는지</summary>
+    private bool Focused => IsActive || auroraWindow.IsActive;
+
+    private int swapTicket;
+    /// <summary>두 창을 맞바꾸는 중 — 그 사이 오가는 포커스는 사람이 옮긴 게 아니다</summary>
+    private bool swapping;
+    private bool swapFromActive;
+
+    /// <summary>
+    /// target 을 앞에 세운다. 안 떠 있으면 감춘 채 띄우고, 새 모습이 그려진 뒤에야 보이게 하면서 딴 창을 내린다.
+    /// 창 크기를 바꾸지 않고 창을 맞바꾸니 빈 화면 · 옛 모습 조각 없이 한 번에 바뀐다
+    /// </summary>
+    private void Present(FxStage target)
+    {
+        var other = target == auroraWindow ? (FxStage)this : auroraWindow;
+        if (target.IsVisible && !other.IsVisible)
+        {
+            swapping = false;
+            return;
+        }
+        var hwnd = new WindowInteropHelper(target).EnsureHandle();
+        var otherHwnd = new WindowInteropHelper(other).EnsureHandle();
+        var ticket = ++swapTicket;
+        swapFromActive = Focused;
+        swapping = true;
+        if (!target.IsVisible)
+        {
+            if (target == auroraWindow)
+                FitAurora();
+            Native.Cloak(hwnd, true);
+            target.Show();
+        }
+        AfterDrawn(() =>
+        {
+            if (ticket != swapTicket)
+                return;
+            Native.Cloak(hwnd, false);
+            if (other.IsVisible)
+                other.Hide();
+            Native.Cloak(otherHwnd, false);
+            swapping = false;
+            BringToFront();
+        });
+    }
+
+    /// <summary>오로라 창을 위젯 창이 있는 모니터에 꼭 맞춘다 (안 보일 때만 부른다)</summary>
+    private void FitAurora()
+    {
+        var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        var bounds = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
+        var from = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        var at = from.Transform(new Point(bounds.Left, bounds.Top));
+        var size = from.Transform(new Point(bounds.Width, bounds.Height));
+        auroraWindow.Left = at.X;
+        auroraWindow.Top = at.Y;
+        auroraWindow.Width = size.X;
+        auroraWindow.Height = size.Y;
+    }
+
+    /// <summary>오로라 창 — 화면을 덮는 투명 창 가운데 빛 판(auroraBox) 하나. 키 · 포커스는 위젯 창과 같이 다룬다</summary>
+    private FxStage BuildAuroraWindow()
+    {
+        var window = new FxStage
+        {
+            Widget = true,
+            Title = WidgetTitle,
+            Icon = Icon,
+            ShowInTaskbar = true,
+            SizeToContent = SizeToContent.Manual,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+        };
+        window.ApplySheet();
+        KeyboardNavigation.SetTabNavigation(window, KeyboardNavigationMode.None);
+        KeyboardNavigation.SetControlTabNavigation(window, KeyboardNavigationMode.None);
+        var layer = new Grid { Background = Brushes.Transparent };
+        layer.Children.Add(auroraBox);
+        window.Content = layer;
+        window.PreviewKeyDown += OnWindowKey;
+        window.OnEscape = HandleEscape;
+        window.Activated += (_, _) => OnActivated();
+        window.Deactivated += (_, _) => OnDeactivated();
+        // 빛 밖은 투명해 클릭이 뒤 창으로 빠진다 — 그래도 판까지 오면 위젯을 닫는다
+        WindowDrag.MakeDraggable(window, layer, () => auroraBox, () => true);
+        layer.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            historyPopup.Hide();
+            if (!ReferenceEquals(e.OriginalSource, layer))
+                return;
+            e.Handled = true;
+            if (hotkeyReady)
+                HideWidget();
+        };
+        window.StateChanged += (_, _) =>
+        {
+            if (window.WindowState != WindowState.Normal)
+                window.WindowState = WindowState.Normal;
+        };
+        // Alt+F4 는 위젯 창을 닫는 것과 같다
+        window.Closing += (_, e) =>
+        {
+            if (closingAll)
+                return;
+            e.Cancel = true;
+            Close();
+        };
+        return window;
+    }
+
+    private bool closingAll;
 
     /// <summary>전체화면 수다의 대화 칸 너비 — 창에서 보던 말풍선 폭 그대로</summary>
     private double FullChatWidth() => WindowWidth - Math.Max(0, chatReserve);
@@ -757,8 +935,8 @@ public sealed class MainWindow : FxStage
     {
         if (llm.IsReady)
             return true;
-        var choice = Notice.Ask(this, "Gemini 키가 하나도 없어서 수다를 못 해.\n지금 등록할래?", "키 등록", "나중에");
-        if (choice == 0 && KeysDialog.Show(this, llm, fullMode) && llm.IsReady)
+        var choice = Notice.Ask(Front, "Gemini 키가 하나도 없어서 수다를 못 해.\n지금 등록할래?", "키 등록", "나중에");
+        if (choice == 0 && KeysDialog.Show(Front, llm, fullMode) && llm.IsReady)
             return true;
         SetPrompt("Gemini 키부터 등록해줘! (keys)");
         return false;
@@ -776,7 +954,7 @@ public sealed class MainWindow : FxStage
             (todo.Done ? "[x] " : "[ ] ") + TodoText(todo))).ToList());
         pane.SetOnMadoka(text =>
         {
-            if (IsVisible && IsActive && WindowState != WindowState.Minimized)
+            if (Shown && Focused && Front.WindowState != WindowState.Minimized)
                 return;
             notify.Show(pane.Nickname, text);
         });
@@ -939,7 +1117,7 @@ public sealed class MainWindow : FxStage
             SetPrompt("아직 쌓인 기록이 없어! 한 번 쓰고 나면 여기 뜬다");
             return;
         }
-        var picked = TopDialog.Show(this, entries, fullMode);
+        var picked = TopDialog.Show(Front, entries, fullMode);
         if (picked != null)
             SetInput(picked);
         FocusLater(inputField);
@@ -1169,24 +1347,24 @@ public sealed class MainWindow : FxStage
         else if (builtin == Builtin.Top)
             ShowTop();
         else if (builtin == Builtin.Patch)
-            PatchNotesDialog.Show(this, fullMode);
+            PatchNotesDialog.Show(Front, fullMode);
         else if (builtin == Builtin.Update)
-            Updater.CheckNow(this);
+            Updater.CheckNow(Front);
         else if (builtin == Builtin.New)
-            AppRegisterDialog.Show(this, launcher, arg);
+            AppRegisterDialog.Show(Front, launcher, arg);
         else if (builtin == Builtin.Capture)
             Capture.Start(llm);
         else if (builtin == Builtin.SendFile)
-            ShareDialog.Send(this);
+            ShareDialog.Send(Front);
         else if (builtin == Builtin.ReceiveFile)
-            ShareDialog.Receive(this);
+            ShareDialog.Receive(Front);
         else if (builtin == Builtin.Settings)
             OpenSettings();
         else if (builtin == Builtin.Scan)
             RescanApps();
         else if (builtin == Builtin.ClearChat)
         {
-            var choice = Notice.Ask(this, chatPane.Nickname + "랑 나눈 얘기를 지울게.\n(호감도랑 기억은 그대로 남아)\n보관함에 남겨둘까?",
+            var choice = Notice.Ask(Front, chatPane.Nickname + "랑 나눈 얘기를 지울게.\n(호감도랑 기억은 그대로 남아)\n보관함에 남겨둘까?",
                 "보관하고 지우기", "그냥 지우기", "취소");
             if (choice is 0 or 1)
             {
@@ -1196,7 +1374,7 @@ public sealed class MainWindow : FxStage
         }
         else if (builtin == Builtin.ResetLiking)
         {
-            var choice = Notice.Ask(this, chatPane.Nickname + " 호감도를 0 으로 되돌릴게.\n(지금 " + chatPane.Liking + ")", "초기화", "취소");
+            var choice = Notice.Ask(Front, chatPane.Nickname + " 호감도를 0 으로 되돌릴게.\n(지금 " + chatPane.Liking + ")", "초기화", "취소");
             if (choice == 0)
             {
                 chatPane.ResetLiking();
@@ -1205,17 +1383,17 @@ public sealed class MainWindow : FxStage
         }
         else if (builtin == Builtin.ChatPrompt || builtin == Builtin.Prompt)
         {
-            if (PromptDialog.Show(this, chatPane))
+            if (PromptDialog.Show(Front, chatPane))
                 SetPrompt(chatPane.Nickname + " 성격 바꿔뒀어!");
         }
         else if (builtin == Builtin.Todo)
         {
-            TodoDialog.Show(this, todoPane, fullMode);
+            TodoDialog.Show(Front, todoPane, fullMode);
             todoPane.Refresh();
         }
         else if (builtin == Builtin.Keys)
         {
-            if (KeysDialog.Show(this, llm, fullMode))
+            if (KeysDialog.Show(Front, llm, fullMode))
                 SetPrompt(llm.IsReady ? "키 바꿔뒀어!" : "키가 하나도 없어 — LLM 은 쉬어");
         }
         else if (builtin == Builtin.Edit)
@@ -1223,7 +1401,7 @@ public sealed class MainWindow : FxStage
             if (arg.Length == 0)
                 SetPrompt("고칠 키워드도 같이 쳐줘! (예: edit yt)");
             else
-                AppRegisterDialog.Edit(this, launcher, arg);
+                AppRegisterDialog.Edit(Front, launcher, arg);
         }
         FocusLater(inputField);
     }
@@ -1250,11 +1428,12 @@ public sealed class MainWindow : FxStage
     private void OpenSettings()
     {
         var rootsBefore = Settings.Load().ScanRoots.ToList();
-        var settings = SettingsDialog.Show(this, fullMode);
+        var settings = SettingsDialog.Show(Front, fullMode);
         if (settings == null)
         {
             // 고르는 동안 비춰본 테마 · 투명도를 되돌린다
             ApplySheet();
+            auroraWindow.ApplySheet();
             return;
         }
 
@@ -1351,9 +1530,9 @@ public sealed class MainWindow : FxStage
 
     private void Toggle()
     {
-        if (!IsVisible)
+        if (!Shown)
             Reveal();
-        else if (IsActive && WindowState != WindowState.Minimized)
+        else if (Focused && Front.WindowState != WindowState.Minimized)
             HideWidget();
         else
             BringToFront();
@@ -1366,14 +1545,18 @@ public sealed class MainWindow : FxStage
         HideResults();
         SetPrompt(PromptText);
         ResetDrag();
+        // 맞바꾸던 중이면 그만두고 둘 다 내린다
+        ++swapTicket;
+        swapping = false;
+        auroraWindow.Hide();
         Hide();
+        Native.Cloak(new WindowInteropHelper(this).Handle, false);
+        Native.Cloak(new WindowInteropHelper(auroraWindow).Handle, false);
     }
 
     public void Reveal()
     {
-        var reopened = !IsVisible;
-        Show();
-        if (reopened)
+        if (!Shown)
         {
             var settings = Settings.Load();
             if (settings.IsHotkeyAurora)
@@ -1382,20 +1565,22 @@ public sealed class MainWindow : FxStage
                 LeaveAurora();
             else if (!fullMode && settings.OpenFullScreen)
                 SetFullMode(true);
+            Present(Front);
         }
         BringToFront();
     }
 
     private void BringToFront()
     {
-        WindowState = WindowState.Normal;
+        var front = Front;
+        front.WindowState = WindowState.Normal;
         // Activate 만으론 포그라운드 잠금에 자주 씹혀서 잠깐 '항상 위' 로 올렸다 내린다
-        Topmost = true;
-        Activate();
-        Win.Foreground.Force(new WindowInteropHelper(this).Handle);
+        front.Topmost = true;
+        front.Activate();
+        Win.Foreground.Force(new WindowInteropHelper(front).Handle);
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
-            Topmost = false;
+            front.Topmost = false;
             // 메모를 크게 펴 둔 채면 적는 칸 대신 지금 쓰던 단으로
             var target = focusTarget == notepadPane.Input ? notepadPane.TypingField : focusTarget;
             if (target == chatPane.Input)
