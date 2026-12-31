@@ -5,7 +5,14 @@
   "compatibility_date": "2026-10-01",
   "send_metrics": false,
   // 내용은 암호문이지만 주소에 묶음 번호가 들어 있어서 요청 기록도 안 남긴다
+  "workers_dev": true,
+  "preview_urls": false,
   "observability": { "enabled": false },
+  // 주소(IP) 하나가 1분에 보낼 수 있는 만큼. NEW_LIMIT 은 새 묶음과 QR 만들기, ALL_LIMIT 은 전부 (src/index.ts)
+  "ratelimits": [
+    { "name": "NEW_LIMIT", "namespace_id": "8787001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "ALL_LIMIT", "namespace_id": "8787002", "simple": { "limit": 600, "period": 60 } }
+  ],
   "durable_objects": {
     "bindings": [
       { "name": "ROOM", "class_name": "Room" },

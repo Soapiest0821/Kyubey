@@ -18,6 +18,8 @@ import { DurableObject } from "cloudflare:workers";
 interface Bindings {
   ROOM: DurableObjectNamespace<Room>;
   PAIRING: DurableObjectNamespace<Pairing>;
+  NEW_LIMIT: RateLimit;
+  ALL_LIMIT: RateLimit;
 }
 
 const MAX_BATCH = 1024 * 1024;
@@ -33,10 +35,25 @@ export default {
   async fetch(request: Request, env: Bindings): Promise<Response> {
     const path = /^\/(rooms|pairings)\/([0-9a-f]{32})(?:\/(batches|live|claim))?$/.exec(new URL(request.url).pathname);
     if (!path) return fail(404, "not found");
+    const who = visitor(request);
+    if (!(await env.ALL_LIMIT.limit({ key: who })).success) return fail(429, "slow down");
+    // 묶음은 아무나 만들 수 있어서, 하나가 마구 만들어 자리를 다 쓰지 못하게 더 빡빡하게 센다
+    if (request.method === "PUT" && !(await env.NEW_LIMIT.limit({ key: who })).success) return fail(429, "slow down");
     const names = path[1] === "rooms" ? env.ROOM : env.PAIRING;
     return names.get(names.idFromName(path[2]) as never).fetch(request);
   },
 } satisfies ExportedHandler<Bindings>;
+
+/** 요청 수를 셀 때 쓰는 이름. IPv6 는 한 집이 앞 네 마디를 통째로 받으니 거기까지만 본다 */
+function visitor(request: Request): string {
+  const ip = request.headers.get("cf-connecting-ip") ?? "";
+  if (!ip.includes(":")) return ip;
+  const [head, tail] = ip.split("::");
+  const groups = head ? head.split(":") : [];
+  // "::" 는 0 이 이어진 자리를 줄인 것 — 앞 네 마디에 걸치면 채워서 센다
+  if (tail !== undefined) while (groups.length < 4) groups.push("0");
+  return groups.slice(0, 4).join(":");
+}
 
 /** 너무 크면 null. 길이를 안 밝히고 보내도 다 받아 두기 전에 끊는다 */
 async function read(request: Request, max: number): Promise<Uint8Array | null> {
