@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Threading;
+using Kyubey.Chat;
+using Kyubey.Core;
 using Kyubey.Fx;
 using Kyubey.Fx.Styling;
 using Kyubey.Llm;
@@ -15,18 +17,18 @@ public sealed class PhoneDialog
     private static readonly TimeSpan QrLife = TimeSpan.FromMinutes(5);
     private const double TextWidth = 300;
 
-    private readonly PhoneSync sync;
+    private readonly LiveSync sync;
     private readonly FxStage dialog = new();
     private readonly FxVBox page = new(12) { Alignment = Pos.Center };
     private readonly FxLabel state = Note("");
     private readonly DispatcherTimer qrClock = new() { Interval = QrLife };
     private bool busy;
 
-    private PhoneDialog(PhoneSync sync) => this.sync = sync;
+    private PhoneDialog(LiveSync sync) => this.sync = sync;
 
-    public static void Show(Window? owner, PhoneSync sync)
+    public static void Show(Window? owner, LiveSync sync)
     {
-        if (!sync.Linked && PhoneSync.Address == null)
+        if (!sync.Linked && LiveSync.Address == null)
         {
             Notice.Info(owner, "폰이랑 기록을 맞춰 줄 서버가 아직 없어.\n\n.env 에 SYNC_SERVER=주소 를 적으면 연결할 수 있어. (서버 띄우는 법은 server/README.md)");
             return;
@@ -59,7 +61,7 @@ public sealed class PhoneDialog
     }
 
     /// <summary>창 없이 화면 하나만 (SelfTest.Render)</summary>
-    internal static FrameworkElement Preview(PhoneSync sync, bool qr)
+    internal static FrameworkElement Preview(LiveSync sync, bool qr)
     {
         var made = new PhoneDialog(sync);
         if (qr)
@@ -91,14 +93,16 @@ public sealed class PhoneDialog
             Note("기록은 이 PC 에서 잠가서 보내. 서버는 내용을 못 읽고, 푸는 열쇠는 내 기기에만 있어.\n연결하기 전에 지금 기록의 사본을 떠 둘게."),
             Row(Button("연결 시작", () => Try(async () =>
             {
-                await sync.Start(PhoneSync.Address!);
+                await sync.Start(LiveSync.Address!);
                 await ShowQr();
             }), true), Button("복구 코드로", AskCode), Close()));
     }
 
     private async Task ShowQr()
     {
-        var link = await sync.Server!.Offer(GeminiClient.EnvToShare());
+        var env = GeminiClient.EnvToShare();
+        env[PhoneChat.ThinkingName] = Settings.Load().ChatThinking;
+        var link = await sync.Server!.Offer(env);
         ShowQr(link);
     }
 
@@ -137,7 +141,7 @@ public sealed class PhoneDialog
             {
                 if (SyncKey.Parse(code.Text) is not { } key)
                     throw new SyncException("코드가 안 맞아. 빠지거나 틀린 글자가 없는지 봐 줘");
-                await sync.Recover(PhoneSync.Address!, key);
+                await sync.Recover(LiveSync.Address!, key);
                 Home();
             }), true), Button("뒤로", Home)));
         code.Focus();

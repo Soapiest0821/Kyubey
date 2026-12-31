@@ -297,9 +297,13 @@ GEMINI_PROVIDER=google
 
 - `src/Kyubey.Core` — 화면 없이 도는 것들 (대화 기록 · 기억 · 호감도 · LLM · 할 일). 폰 앱과 같이 쓸 거라 WPF 를 쓰면 빌드가 깨진다.
 - `src/Kyubey` — PC 위젯 화면.
-- `src/Kyubey.Core/Sync` — 기기끼리 기록 맞추기. 바뀐 것만 뽑고 (`SyncFolder.Capture`) 받은 걸 합친다 (`Receive`). 앱에서는 `src/Kyubey/Sync/PhoneSync` 가 돌리고,
+- `src/Kyubey.Core/Sync` — 기기끼리 기록 맞추기. 바뀐 것만 뽑고 (`SyncFolder.Capture`) 받은 걸 합친다 (`Receive`). 앱에서는 `LiveSync` 가 돌리고,
   받은 기록은 `MainWindow.TakePhoneRecords` 가 화면들에 다시 읽힌다 — 기록을 메모리에 드는 화면을 새로 만들면 거기에도 이을 것.
   규칙을 고쳤으면 `KYUBEY_SYNC_ROUNDS=30` 을 주고 `--selftest` 를 돌려 볼 것.
+- `src/Kyubey.Mobile` — 안드로이드 앱 (.NET MAUI). 화면만 있고, 답을 받는 흐름은 `Kyubey.Core` 의 `PhoneChat` 이 한다.
+  `dotnet workload install maui-android` 를 한 번 한 뒤 저장소 뿌리에서 (cmd):
+  `dotnet publish src/Kyubey.Mobile -c Release -p:RuntimeIdentifier=android-arm64 -p:AndroidSdkDirectory="%LOCALAPPDATA%\Android\Sdk"`
+  서버를 올리기 전엔 폰을 USB 로 잇고 `adb reverse tcp:8787 tcp:8787` 을 하면 이 PC 의 시험 서버에 붙는다.
 - `server` — 기기 사이에서 기록을 전하는 서버 ([server/README.md](server/README.md)).
 
 ```

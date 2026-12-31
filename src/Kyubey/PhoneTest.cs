@@ -12,28 +12,29 @@ using Kyubey.Todo;
 namespace Kyubey;
 
 /// <summary>
-/// 진짜 화면(수다 · 할 일)을 폰 흉내와 이어 본다. 기록을 고치니까 KYUBEY_DATA 로 사본을 줬고
-/// KYUBEY_SYNC_SERVER 도 있을 때만 돈다 (SelfTest 가 부른다).
+/// KYUBEY_DATA 로 기록 사본을 줬을 때만 돈다 — 기록을 고친다 (SelfTest 가 부른다).
+/// KYUBEY_SYNC_SERVER 가 없으면 폰의 수다(PhoneChat)를, 있으면 진짜 PC 화면을 폰 흉내와 이어 본다.
 /// </summary>
 internal static class PhoneTest
 {
     public static string Run(string dir, ILlmClient llm)
     {
         var address = Environment.GetEnvironmentVariable("KYUBEY_SYNC_SERVER");
-        if (string.IsNullOrEmpty(address) || string.IsNullOrEmpty(Environment.GetEnvironmentVariable(AppInfo.Name.ToUpperInvariant() + "_DATA")))
-            return "안 봄 (사본과 서버가 있을 때만)";
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(AppInfo.Name.ToUpperInvariant() + "_DATA")))
+            return "안 봄 (사본이 있을 때만)";
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         try
         {
             if (Directory.Exists(dir))
                 Directory.Delete(dir, true);
             var frame = new DispatcherFrame();
-            var work = Live(dir, address, llm);
+            var work = string.IsNullOrEmpty(address) ? Talk() : Live(dir, address, llm);
             work.ContinueWith(_ => frame.Continue = false, TaskScheduler.FromCurrentSynchronizationContext());
             Dispatcher.PushFrame(frame);
             work.GetAwaiter().GetResult();
-            Directory.Delete(dir, true);
-            return "ok";
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, true);
+            return string.IsNullOrEmpty(address) ? "ok (폰 수다만)" : "ok (서버까지)";
         }
         catch (Exception e)
         {
@@ -63,7 +64,7 @@ internal static class PhoneTest
             .Select(f => Path.GetRelativePath(Paths.JsonDir, f)).Where(f => SyncShape.Of(f.Replace('\\', '/')) != null)
             .ToDictionary(f => f, f => { LateWriter.Settle(Path.Combine(Paths.JsonDir, f)); return File.ReadAllText(Path.Combine(Paths.JsonDir, f)); });
         var pcDir = Path.Combine(dir, "pc-link");
-        var pc = new PhoneSync(Paths.JsonDir, pcDir);
+        var pc = new LiveSync(Paths.JsonDir, pcDir);
         pc.OnChanged = files =>
         {
             if (files.Any(f => f.StartsWith("partners/" + profile.Id + "/", StringComparison.Ordinal)))
@@ -170,6 +171,107 @@ internal static class PhoneTest
         Check(gone, "서버 기록이 남음");
         pane.Retire();
         stage.Close();
+    }
+
+    /// <summary>폰의 수다 — 답 받기, 끼어들기, 실패했다 다시 받기, 껐다 켜기, 기다려 달라는 말</summary>
+    private static async Task Talk()
+    {
+        PhoneChat.Quiet = TimeSpan.FromMilliseconds(300);
+        PhoneChat.MsPerByte = 5;
+        var profile = ChatProfile.Hoshino;
+        var basePrompt = new BasePrompt(BasePrompt.DefaultPath);
+        var fake = new FakeLlm();
+        var chat = new PhoneChat(fake, profile, basePrompt);
+        var start = chat.Mind.Lines.Count;
+        List<string> New() => chat.Mind.Lines.Skip(start).Select(l => (l.Mine ? "나:" : "너:") + l.Text).ToList();
+
+        // 이어 보낸 두 말에 답 하나
+        fake.Answer = "첫 줄\n둘째 줄";
+        chat.Send("안녕");
+        await Task.Delay(100);
+        chat.Send("뭐 해");
+        await Until(() => New().Count == 4 && !chat.Typing, "답이 안 옴: " + chat.Trouble);
+        Check(New().SequenceEqual(["나:안녕", "나:뭐 해", "너:첫 줄", "너:둘째 줄"]) && fake.Calls == 1, "답이 이상함: " + string.Join("|", New()));
+
+        // 답을 쓰는 동안 끼어든 말도 답을 받는다
+        fake.Delay = 600;
+        chat.Send("하나");
+        await Until(() => chat.Typing, "안 물음");
+        chat.Send("끼어들기");
+        Check(chat.Mind.Lines[^1].CutIn, "끼어든 말 표시가 없음");
+        await Until(() => fake.Calls == 3 && !chat.Typing, "끼어든 말에 답이 없음");
+        fake.Delay = 0;
+
+        // 실패하면 까닭을 보여 주고, 껐다 켜도 다시 묻는다. 두 번 묻지는 않는다
+        fake.Fails = true;
+        chat.Send("실패할 말");
+        await Until(() => chat.Trouble == "고장", "실패를 모름");
+        chat.Close();
+        LateWriter.SettleAll();
+        fake.Fails = false;
+        chat = new PhoneChat(fake, profile, basePrompt);
+        var calls = fake.Calls;
+        chat.Retry();
+        await Until(() => !chat.Typing && !chat.Mind.Lines[^1].Mine, "켠 뒤에 다시 안 물음");
+        chat.Retry();
+        await Task.Delay(500);
+        Check(fake.Calls == calls + 1 && chat.Trouble.Length == 0, "두 번 물음");
+
+        // 다른 기기가 먼저 답했으면 안 묻는다
+        fake.Fails = true;
+        chat.Send("PC 가 답할 말");
+        await Until(() => chat.Trouble.Length > 0, "실패를 모름");
+        LateWriter.SettleAll();
+        var store = new ChatHistory(profile.PathOf("chat.json"));
+        var lines = store.Load();
+        lines.Add(new ChatHistory.Line(false, "PC 의 답", Days.NowMs()));
+        store.Save(lines);
+        LateWriter.SettleAll();
+        chat.Reread();
+        calls = fake.Calls;
+        chat.Retry();
+        await Task.Delay(500);
+        Check(fake.Calls == calls && chat.Trouble.Length == 0 && chat.Mind.Lines[^1].Text == "PC 의 답", "남이 답한 말에 또 물음");
+        fake.Fails = false;
+
+        // 기다려 달라면 안 묻는다
+        chat.Send("잠깐만");
+        await Task.Delay(800);
+        Check(fake.Calls == calls, "기다려 달라는데 물음");
+
+        // 답을 기다리는 동안 다른 기기가 대화를 지우면 그 답은 버린다
+        fake.Delay = 700;
+        chat.Send("지워질 말");
+        await Until(() => chat.Typing, "안 물음");
+        LateWriter.SettleAll();
+        store.Save([]);
+        LateWriter.SettleAll();
+        chat.Reread();
+        await Task.Delay(1200);
+        Check(chat.Mind.Lines.Count == 0 && !chat.Typing, "지운 대화에 답이 떨어짐");
+    }
+
+    private sealed class FakeLlm : ILlmClient
+    {
+        public string Answer = "응";
+        public int Delay;
+        public bool Fails;
+        public int Calls;
+        public bool IsReady => true;
+        public void Reload() { }
+        public string UnavailableReason => "";
+        public string ModelName(LlmMode mode) => "fake";
+        public string Ask(string prompt, LlmMode mode) => "";
+        public string Ocr(byte[] png) => "";
+        public string DescribeImage(byte[] jpeg) => "";
+        public string ReadPdf(byte[] pdf) => "";
+        public string Pick(string rule, string said) => "";
+        public string Chat(string? persona, IReadOnlyList<LlmMessage> turns, LlmMode mode, bool readLinks = false)
+        {
+            Interlocked.Increment(ref Calls);
+            Thread.Sleep(Delay);
+            return Fails ? throw new LlmException("고장") : Answer;
+        }
     }
 
     private static void Check(bool ok, string what)

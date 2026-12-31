@@ -61,7 +61,7 @@ public static class Paths
     /// <summary>기록 폴더 밑 파일이면 그 기준 상대경로 (/ 로 이은 것) 로, 아니면 그대로</summary>
     public static string Relative(string full)
     {
-        var root = Path.GetFullPath(JsonDir).TrimEnd('\\') + "\\";
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(JsonDir)) + Path.DirectorySeparatorChar;
         var abs = Path.GetFullPath(full);
         return abs.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? abs[root.Length..].Replace('\\', '/') : abs;
     }

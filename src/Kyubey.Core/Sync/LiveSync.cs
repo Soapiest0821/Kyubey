@@ -1,14 +1,12 @@
-using System.IO;
-using System.Windows.Threading;
 using Kyubey.Core;
 
 namespace Kyubey.Sync;
 
 /// <summary>
-/// 켜져 있는 동안 폰과 기록을 맞춘다. 내가 뭘 적으면 잠깐 모았다 보내고, 폰에서 온 건 서버가 알려 주면 받는다.
-/// 끊기면 쉬었다 다시 붙는다. 다 화면 스레드에서 부를 것.
+/// 켜져 있는 동안 다른 기기와 기록을 맞춘다 (PC 와 폰이 같이 쓴다). 내가 뭘 적으면 잠깐 모았다 보내고, 남이 적은 건 서버가 알려 주면 받는다.
+/// 끊기면 쉬었다 다시 붙는다. 다 화면 스레드에서 만들고 부를 것.
 /// </summary>
-public sealed class PhoneSync
+public sealed class LiveSync
 {
     private static readonly TimeSpan Gather = TimeSpan.FromMilliseconds(700);
     private const int RetryMinSeconds = 3;
@@ -18,13 +16,15 @@ public sealed class PhoneSync
 
     private readonly string root;
     private readonly string dir;
-    private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
-    private readonly DispatcherTimer gather;
+    private readonly SynchronizationContext screen;
+    private CancellationTokenSource? gathering;
+    /// <summary>쉬거나 듣던 걸 그만두고 바로 다시 붙게 한다</summary>
+    private CancellationTokenSource kick = new();
     private readonly HashSet<Task> running = new();
     private SyncLink? link;
     private CancellationTokenSource? stop;
 
-    /// <summary>폰에서 바뀐 파일들 (기록 폴더 기준). 그 자리에서 다시 읽을 것</summary>
+    /// <summary>다른 기기에서 바뀐 파일들 (기록 폴더 기준). 그 자리에서 다시 읽을 것</summary>
     public Action<IReadOnlyList<string>> OnChanged { get; set; } = _ => { };
     /// <summary>State 가 바뀌었다</summary>
     public event Action? StateChanged;
@@ -41,17 +41,11 @@ public sealed class PhoneSync
     /// <summary>연결 정보와 사본을 두는 자리. 열쇠가 들어 있어서 저장소에 안 올라가는 기록 폴더 안에 둔다</summary>
     public static string DefaultDir => Paths.Json("sync");
 
-    public PhoneSync(string root, string dir)
+    public LiveSync(string root, string dir)
     {
         this.root = root;
         this.dir = dir;
-        gather = new DispatcherTimer { Interval = Gather };
-        gather.Tick += (_, _) =>
-        {
-            gather.Stop();
-            if (link != null)
-                Track(Once());
-        };
+        screen = SynchronizationContext.Current ?? throw new InvalidOperationException("화면 스레드에서 만들어야 한다");
         JsonFiles.Written += Noticed;
     }
 
@@ -85,6 +79,28 @@ public sealed class PhoneSync
         Run(SyncLink.Join(root, dir, server));
     }
 
+    /// <summary>QR 이 알려 준 묶음에 들어간다. 기록이 비어 있는 새 기기에서만 (아니면 Recover)</summary>
+    public void Join(SyncServer server) => Run(SyncLink.Join(root, dir, server));
+
+    /// <summary>끊긴 줄 모르고 있을 수 있으니 바로 다시 붙는다 — 폰이 뒤에 있다가 앞으로 나올 때</summary>
+    public void Wake()
+    {
+        if (link == null)
+            return;
+        var old = kick;
+        kick = new CancellationTokenSource();
+        old.Cancel();
+    }
+
+    /// <summary>적어 둔 걸 지금 보낸다 — 앱이 뒤로 갈 때</summary>
+    public void Flush()
+    {
+        LateWriter.SettleAll();
+        gathering?.Cancel();
+        if (link != null)
+            Track(Once());
+    }
+
     /// <summary>연결을 끊는다. everywhere 면 서버의 기록까지 지워 폰도 끊긴다. 이 PC 의 기록은 그대로 남는다</summary>
     public async Task Unlink(bool everywhere)
     {
@@ -103,7 +119,7 @@ public sealed class PhoneSync
         }
         // 하던 일이 끝난 뒤에 지워야 연결 정보가 되살아나지 않는다
         link = null;
-        gather.Stop();
+        gathering?.Cancel();
         stop?.Cancel();
         await Task.WhenAll(running.ToList());
         old.Forget();
@@ -132,24 +148,30 @@ public sealed class PhoneSync
         while (!token.IsCancellationRequested)
         {
             var since = DateTime.UtcNow;
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(token, kick.Token);
             try
             {
                 if (!await Once())
                     return;
-                await mine.Server.Listen(() => Track(Once()), token);
+                await mine.Server.Listen(() => Track(Once()), either.Token);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 System.Diagnostics.Debug.WriteLine("[sync] " + e.Message);
             }
+            if (either.IsCancellationRequested)
+            {
+                wait = RetryMinSeconds;
+                continue;
+            }
             wait = DateTime.UtcNow - since > Steady ? RetryMinSeconds : Math.Min(wait * 2, RetryMaxSeconds);
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(wait), token);
+                await Task.Delay(TimeSpan.FromSeconds(wait), either.Token);
             }
             catch (OperationCanceledException)
             {
-                return;
+                wait = RetryMinSeconds;
             }
         }
     }
@@ -181,14 +203,28 @@ public sealed class PhoneSync
     }
 
     /// <summary>기록이 하나 적혔다. 아무 스레드에서나 온다</summary>
-    private void Noticed(string path) => dispatcher.BeginInvoke(() =>
+    private void Noticed(string path) => screen.Post(_ =>
     {
         if (link == null || !path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
             || SyncShape.Of(Path.GetRelativePath(root, path).Replace('\\', '/')) == null)
             return;
-        gather.Stop();
-        gather.Start();
-    });
+        gathering?.Cancel();
+        SendSoon(gathering = new CancellationTokenSource());
+    }, null);
+
+    private async void SendSoon(CancellationTokenSource mine)
+    {
+        try
+        {
+            await Task.Delay(Gather, mine.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (link != null)
+            Track(Once());
+    }
 
     /// <summary>맞추는 기록만 옆에 베껴 둔다</summary>
     private void Backup()

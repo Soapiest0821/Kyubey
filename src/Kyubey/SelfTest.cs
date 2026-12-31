@@ -28,7 +28,7 @@ internal static class SelfTest
         {
             "goal" => new Goal.GoalPane(new NoLlm(), new Goal.GoalStore(Goal.GoalStore.DefaultPath), () => { }, () => { }),
             "notepad" => new Notepad.NotepadPane(new Notepad.NotepadStore(Notepad.NotepadStore.DefaultPath), () => { }),
-            "phone" or "phone-qr" => Sync.PhoneDialog.Preview(new Sync.PhoneSync(Paths.JsonDir, Sync.PhoneSync.DefaultDir), what == "phone-qr"),
+            "phone" or "phone-qr" => Sync.PhoneDialog.Preview(new Sync.LiveSync(Paths.JsonDir, Sync.LiveSync.DefaultDir), what == "phone-qr"),
             _ => new Chat.ChatPane(new NoLlm(), settings.TalkingTo, new Chat.BasePrompt(Chat.BasePrompt.DefaultPath), () => { }, _ => { }),
         };
         if (screen is Chat.ChatPane chat)

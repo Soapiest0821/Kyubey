@@ -63,7 +63,7 @@ public sealed class MainWindow : FxStage
     private readonly History history;
     private readonly ILlmClient llm;
     private readonly BasePrompt basePrompt = new(BasePrompt.DefaultPath);
-    private readonly PhoneSync phoneSync = new(Paths.JsonDir, PhoneSync.DefaultDir);
+    private readonly LiveSync phoneSync = new(Paths.JsonDir, LiveSync.DefaultDir);
 
     private readonly FxTextField inputField = new();
     private readonly FxListView<SearchResult> resultList = new();

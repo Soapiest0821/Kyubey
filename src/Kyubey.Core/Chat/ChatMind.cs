@@ -101,6 +101,9 @@ public sealed partial class ChatMind
     /// <summary>비밀 쪽지를 주고받는지</summary>
     public bool UseNotes { get; set; } = true;
 
+    /// <summary>말 듣고 할 일을 고칠 수 있는 화면인지. 아니면 고치는 법을 안 일러준다</summary>
+    public bool EditsTodos { get; set; } = true;
+
     /// <summary>오늘 할 일을 읽는 법 — 앱이 꽂는다</summary>
     public Func<List<TodoLine>> Todos { get; set; } = () => new List<TodoLine>();
 
@@ -261,7 +264,7 @@ public sealed partial class ChatMind
         var pendingPaper = paper ? ChatPaper.Pending(lines) : null;
         persona = ChatPaper.WithGuide(persona, paper, profile, pendingPaper);
         persona = ChatTodo.WithGuide(persona, todo);
-        var editable = !cued && profile.KeepsTodos ? EditableTodos() : new List<TodoLine>();
+        var editable = !cued && EditsTodos && profile.KeepsTodos ? EditableTodos() : new List<TodoLine>();
         persona = ChatTodo.WithEditGuide(persona, editable.Select(t => t.Line.Replace("[ ] ", "") + t.Note).ToList());
         return new Turn
         {

@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 폰 앱 (안드로이드만). 대화와 기록은 Kyubey.Core 가 하고 여기는 화면만 있다 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseMaui>true</UseMaui>
+    <SingleProject>true</SingleProject>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Kyubey.Mobile</RootNamespace>
+    <AssemblyName>Kyubey.Mobile</AssemblyName>
+    <ApplicationTitle>Kyubey</ApplicationTitle>
+    <!-- 한 번 깔고 나면 바꾸면 안 된다 — 바꾸면 딴 앱이 된다 -->
+    <ApplicationId>com.soapiest.kyubey</ApplicationId>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- 기록을 읽고 쓰는 JsonSerializer 가 타입을 들여다보며 돈다 -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <MauiIcon Include="Resources\AppIcon\icon.svg" Color="#5b6fc4" />
+    <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#5b6fc4" BaseSize="128,128" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
+    <PackageReference Include="ZXing.Net.Maui.Controls" Version="0.10.4" />
+    <ProjectReference Include="..\Kyubey.Core\Kyubey.Core.csproj" />
+  </ItemGroup>
+
+</Project>
