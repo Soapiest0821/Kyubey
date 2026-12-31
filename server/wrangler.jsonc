@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kyubey-sync",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "send_metrics": false,
+  // 내용은 암호문이지만 주소에 묶음 번호가 들어 있어서 요청 기록도 안 남긴다
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOM", "class_name": "Room" },
+      { "name": "PAIRING", "class_name": "Pairing" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Pairing"] }],
+  "dev": { "ip": "127.0.0.1", "port": 8787 }
+}

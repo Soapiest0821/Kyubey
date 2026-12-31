@@ -30,3 +30,9 @@ src/main/resources/
 *.iml
 .vscode/
 .claude/settings.local.json
+
+# 동기화 서버
+node_modules/
+server/.wrangler/
+server/.dev.vars
+server/worker-configuration.d.ts

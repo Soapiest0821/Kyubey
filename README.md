@@ -298,6 +298,7 @@ GEMINI_PROVIDER=google
 - `src/Kyubey` — PC 위젯 화면.
 - `src/Kyubey.Core/Sync` — 기기끼리 기록 맞추기. 바뀐 것만 뽑고 (`SyncFolder.Capture`) 받은 걸 합친다 (`Receive`). 아직 앱에는 안 이어져 있다.
   규칙을 고쳤으면 `KYUBEY_SYNC_ROUNDS=30` 을 주고 `--selftest` 를 돌려 볼 것.
+- `server` — 기기 사이에서 기록을 전하는 서버 ([server/README.md](server/README.md)).
 
 ```
 Kyubey.exe --render <png> [chat|goal|notepad]   # 화면 하나를 창 없이 그려 PNG 로 (LLM 은 안 부른다)

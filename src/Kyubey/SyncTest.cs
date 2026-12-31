@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Kyubey.Chat;
@@ -42,8 +43,12 @@ internal static class SyncTest
         {
             Parallel.For(0, Rounds, new ParallelOptions { MaxDegreeOfParallelism = 4 }, seed => Round(Path.Combine(dir, "r" + seed), new Random(seed), seed));
             Cases(Path.Combine(dir, "cases"));
+            Keys();
+            var address = Environment.GetEnvironmentVariable("KYUBEY_SYNC_SERVER");
+            if (!string.IsNullOrEmpty(address))
+                Task.Run(() => WithServer(Path.Combine(dir, "server"), address)).GetAwaiter().GetResult();
             Directory.Delete(dir, true);
-            return "ok";
+            return string.IsNullOrEmpty(address) ? "ok (서버는 안 봄)" : "ok (서버까지)";
         }
         catch (Exception e)
         {
@@ -203,6 +208,138 @@ internal static class SyncTest
         var bad = new[] { "../evil.json", "partners/../../evil.json", "settings.json", @"todo\..\x.json", "partners/yuuka/chat.json\n" }
             .Select((doc, i) => new Change { At = SyncClock.Next("", "bad", 1000 + i), Doc = doc, Key = "", Born = true, Set = new() { ["a"] = 1 } });
         Check(pc.Sync.Receive(bad).Count == 0, "엉뚱한 파일을 건드림");
+    }
+
+    // ── 열쇠 · 서버 ──
+
+    private static void Keys()
+    {
+        var key = SyncKey.Create();
+        Check(SyncKey.Parse(key.Code.ToLowerInvariant().Replace("-", " "))?.Token == key.Token, "복구 코드가 안 돌아옴");
+        var typo = key.Code.ToCharArray();
+        typo[3] = typo[3] == 'A' ? 'B' : 'A';
+        Check(SyncKey.Parse(new string(typo)) == null && SyncKey.Parse(null) == null && SyncKey.Parse("") == null, "틀린 복구 코드를 받음");
+        var boxed = key.Seal("안녕"u8.ToArray(), "a");
+        Check(key.Open(boxed, "a").AsSpan().SequenceEqual("안녕"u8), "못 풂");
+        Refused(() => key.Open(boxed, "b"), "딴 자리에 붙인 걸 풂");
+        Refused(() => SyncKey.Create().Open(boxed, "a"), "딴 열쇠로 풀림");
+        boxed[^20] ^= 1;
+        Refused(() => key.Open(boxed, "a"), "건드린 걸 풂");
+        foreach (var bad in new[] { "http://example.com", "ftp://localhost", "", "javascript:1" })
+            Refused(() => _ = new SyncServer(bad, key), "이상한 주소를 받음: " + bad);
+    }
+
+    private static void Refused(Action action, string what)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception e) when (e is SyncException or System.Security.Cryptography.CryptographicException)
+        {
+            return;
+        }
+        throw new InvalidOperationException(what);
+    }
+
+    private static async Task<SyncException> Fails(Func<Task> action, string what)
+    {
+        try
+        {
+            await action();
+        }
+        catch (SyncException e)
+        {
+            return e;
+        }
+        throw new InvalidOperationException(what);
+    }
+
+    /// <summary>진짜 서버(server/ 에서 npm run dev)를 사이에 두고 — KYUBEY_SYNC_SERVER 에 주소를 줄 때만</summary>
+    private static async Task WithServer(string dir, string address)
+    {
+        var devices = Devices(dir, new Server(), 2);
+        var (pc, phone) = (devices[0], devices[1]);
+        Directory.Delete(phone.Root, true);
+        Directory.CreateDirectory(phone.Root);
+        string Home(Device d) => d.Root + "-link";
+
+        var a = await SyncLink.Start(pc.Root, Home(pc), address);
+        await a.Sync();
+        var qr = await a.Server.Offer(new Dictionary<string, string> { ["GEMINI_API_KEY"] = "비밀 키" });
+        Check(!qr.Contains(a.Server.Key.Code) && !qr.Contains("비밀"), "QR 에 열쇠가 그대로 있음");
+
+        var (server, env) = await SyncServer.Accept(qr);
+        Check(env["GEMINI_API_KEY"] == "비밀 키" && server.Key.Token == a.Server.Key.Token, "QR 로 넘긴 게 다름");
+        await Fails(() => SyncServer.Accept(qr), "QR 을 두 번 씀");
+        await Fails(() => SyncServer.Accept("https://example.com"), "딴 QR 을 받음");
+
+        new ChatPrompt(phone.PathOf($"partners/{Who}/prompt.json")).Load();
+        var b = SyncLink.Join(phone.Root, Home(phone), server);
+        await b.Sync();
+        await a.Sync();
+        Same(devices, "서버로 첫 연결");
+
+        // 폰에서 말하면 PC 에 바로 알림이 오고, 받으면 바뀐 파일을 알려 준다
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var news = new SemaphoreSlim(0);
+        var listening = a.Server.Listen(() => news.Release(), stop.Token);
+        await news.WaitAsync(stop.Token); // 붙었다
+        Edit(phone, l => l.Add(new ChatHistory.Line(true, "폰에서 한 말", Days.NowMs())));
+        await b.Sync();
+        await news.WaitAsync(stop.Token);
+        var changed = new List<string>();
+        a.OnChanged = changed.AddRange;
+        await a.Sync();
+        Check(changed.SequenceEqual([$"partners/{Who}/chat.json"]) && Lines(pc)[^1].Text == "폰에서 한 말", "알림 뒤에 안 받아짐: " + string.Join(", ", changed));
+
+        // 둘 다 고치고, 껐다 켜고, 겹쳐 불러도 같아진다
+        for (var i = 0; i < 5; i++)
+        {
+            Edit(pc, l => l.Add(new ChatHistory.Line(true, "PC " + i, Days.NowMs())));
+            Edit(phone, l => l.Add(new ChatHistory.Line(false, "폰 " + i, Days.NowMs())));
+            await Task.WhenAll(a.Sync(), a.Sync(), b.Sync());
+            b = SyncLink.Load(phone.Root, Home(phone))!;
+        }
+        await a.Sync();
+        await b.Sync();
+        await a.Sync();
+        Same(devices, "서버로 주고받기");
+
+        // 열쇠가 다르면 못 들어간다
+        using var http = new HttpClient();
+        async Task<int> Status(string method, string path, string? token, int size = -1)
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(method), address.TrimEnd('/') + path);
+            if (token != null)
+                request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            if (size >= 0)
+                request.Content = new ByteArrayContent(new byte[size]);
+            using var response = await http.SendAsync(request);
+            return (int)response.StatusCode;
+        }
+        var room = "/rooms/" + a.Server.Key.Room;
+        var (mine, other) = (a.Server.Key.Token, SyncKey.Create().Token);
+        foreach (var (method, path) in new[] { ("PUT", ""), ("GET", "/batches?after=0"), ("POST", "/batches"), ("GET", "/live"), ("DELETE", "") })
+        {
+            Check(await Status(method, room + path, other, method == "POST" ? 1 : -1) == 403, "남의 토큰이 통함: " + method + path);
+            Check(await Status(method, room + path, null, method == "POST" ? 1 : -1) == 401, "토큰 없이 통함: " + method + path);
+        }
+        Check(await Status("POST", room + "/batches", mine, 1024 * 1024 + 1) == 413, "너무 큰 걸 받음");
+        Check(await Status("GET", room + "/batches?after=-1", mine) == 400 && await Status("GET", room + "/batches?after=x", mine) == 400, "이상한 번호를 받음");
+        Check(await Status("GET", "/rooms/../x", mine) == 404 && await Status("GET", "/", null) == 404, "없는 자리가 열림");
+
+        // 묶음을 지우면 듣던 쪽은 끊기고, 남은 기기는 다시 연결하라는 말을 듣는다. 기록은 남는다
+        await a.Server.Delete();
+        await listening.WaitAsync(TimeSpan.FromSeconds(10));
+        Check((await Fails(() => b.Sync(), "지운 묶음에서 받아짐")).Gone, "지운 묶음인 걸 모름");
+        Check(Lines(phone).Count > 0, "묶음을 지우니 기록도 없어짐");
+
+        // 서버가 없으면 못 보낸 걸 들고 있다
+        var off = SyncLink.Load(phone.Root, Home(phone))!;
+        off.Forget();
+        var nowhere = new SyncServer("http://127.0.0.1:9", SyncKey.Create());
+        Check(!(await Fails(() => nowhere.Create(), "없는 서버에 닿음")).Gone, "잠깐 안 되는 걸 끊긴 걸로 침");
     }
 
     // ── 도구 ──
