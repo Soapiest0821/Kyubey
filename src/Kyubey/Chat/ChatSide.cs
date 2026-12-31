@@ -178,7 +178,7 @@ internal sealed partial class ChatSide : FxVBox
         var pictures = new List<(string File, string? Source)>();
         var files = new List<ChatHistory.Line>();
         var links = new List<string>();
-        var lines = chat.Lines;
+        var lines = chat.Mind.Lines;
         for (var i = lines.Count - 1; i >= 0; i--)
         {
             var line = lines[i];

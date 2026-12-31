@@ -32,21 +32,21 @@ public static class PromptDialog
             "dialog-path-label") { WrapText = true };
 
         var name = new FxTextField(chat.Nickname, "dialog-textfield") { PromptText = chat.Profile.DefaultName };
-        var greeting = Area(chat.Greeting, 2);
-        var area = Area(chat.Prompt, 9);
-        var nudge = Area(chat.NudgeGuide, 7);
-        var todo = Area(chat.TodoGuide, 4);
-        var praise = Area(chat.PraiseGuide, 4);
+        var greeting = Area(chat.Mind.Greeting, 2);
+        var area = Area(chat.Mind.Prompt, 9);
+        var nudge = Area(chat.Mind.NudgeGuide, 7);
+        var todo = Area(chat.Mind.TodoGuide, 4);
+        var praise = Area(chat.Mind.PraiseGuide, 4);
 
         var saved = false;
         void Save()
         {
             chat.SetName(name.Text);
-            chat.SetGreeting(greeting.Text);
-            chat.SetPrompt(area.Text);
-            chat.SetNudgeGuide(nudge.Text);
-            chat.SetTodoGuide(todo.Text);
-            chat.SetPraiseGuide(praise.Text);
+            chat.Mind.SetGreeting(greeting.Text);
+            chat.Mind.SetPrompt(area.Text);
+            chat.Mind.SetNudgeGuide(nudge.Text);
+            chat.Mind.SetTodoGuide(todo.Text);
+            chat.Mind.SetPraiseGuide(praise.Text);
             saved = true;
             dialog.Close();
         }
@@ -55,13 +55,13 @@ public static class PromptDialog
         nameReset.Click += () => name.Text = chat.Profile.DefaultName;
         var nameBox = new FxVBox(6, new FxHBox(8, new FxLabel("이름", "dialog-path-label"), FxRegion.Spacer(), nameReset) { Alignment = Pos.CenterLeft }, name);
 
-        var greetingBox = Section("시작 멘트", greeting, chat.DefaultGreeting, Hint("대화가 빈 상대를 처음 열 때 하는 첫마디야 · {이름} 자리는 상대 이름으로 채워져"));
-        var personaBox = Section("성격문", area, chat.DefaultPersona, null);
-        var nudgeBox = Section("먼저 말 걸 때 안내문", nudge, ChatPane.Nudge,
+        var greetingBox = Section("시작 멘트", greeting, chat.Mind.DefaultGreeting, Hint("대화가 빈 상대를 처음 열 때 하는 첫마디야 · {이름} 자리는 상대 이름으로 채워져"));
+        var personaBox = Section("성격문", area, chat.Mind.DefaultPersona, null);
+        var nudgeBox = Section("먼저 말 걸 때 안내문", nudge, ChatMind.Nudge,
             Hint("[이름] 줄이 칸을 가른다 · [답 못 한 채 끊김] 은 [공통] 없이 홀로 가 · {상황} {지난시간} {읽은시간} 자리는 알아서 채워져"));
-        var todoBox = Section("못 끝낸 할 일 재촉 안내문", todo, ChatPane.TodoNag,
+        var todoBox = Section("못 끝낸 할 일 재촉 안내문", todo, ChatMind.TodoNag,
             Hint("아침 6시가 지나 전날 못 끝낸 할 일이 넘어오면 하루 한 번 · {할일} 자리에 그 목록이 채워져"));
-        var praiseBox = Section("할 일 끝냈을 때 칭찬 안내문", praise, ChatPane.TodoPraise,
+        var praiseBox = Section("할 일 끝냈을 때 칭찬 안내문", praise, ChatMind.TodoPraise,
             Hint("할 일을 절반 · 다 끝냈을 때, 다 끝낸 뒤 더 적은 걸 끝냈을 때 · {할일} 자리에 끝낸 할 일이 채워져"));
 
         var cancel = new FxButton("취소", "dialog-button") { IsCancel = true };
@@ -103,12 +103,12 @@ public static class PromptDialog
         var heading = new FxLabel("🔧 기본 프롬프트", "notice-title");
         var sub = new FxLabel("상대가 누구든 성격문 뒤에 붙는 말하는 방식이야. 말풍선 나누기가 여기에 걸려 있으니 조심해서 · Ctrl+Enter 저장 · Esc 취소",
             "dialog-path-label") { WrapText = true };
-        var area = Area(chat.BasePromptText, 10);
+        var area = Area(chat.Mind.BasePromptText, 10);
         var box = Section("말하는 방식", area, BasePrompt.Default, null);
 
         void Save()
         {
-            chat.SetBasePrompt(area.Text);
+            chat.Mind.SetBasePrompt(area.Text);
             dialog.Close();
         }
 

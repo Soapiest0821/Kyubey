@@ -401,7 +401,7 @@ public sealed class MainWindow : FxStage
         var inner = DueInner.Of(todo.Content, delta, undone);
         if (chatPane.Profile == who)
         {
-            chatPane.ShiftLiking(delta, inner);
+            chatPane.Mind.ShiftLiking(delta, inner);
             return;
         }
         var affection = new Affection(who.PathOf("affection.json"));
@@ -1016,7 +1016,7 @@ public sealed class MainWindow : FxStage
             Items = () =>
             {
                 todoPane.EnsureToday();
-                return todoPane.Todos.Select(todo => new ChatPane.TodoLine(todo.Id, todo.Content,
+                return todoPane.Todos.Select(todo => new TodoLine(todo.Id, todo.Content,
                     (todo.Done ? "[x] " : "[ ] ") + TodoText(todo), !todo.Done && todo.DoneOn == null, TodoNote(todo))).ToList();
             },
             Write = w => todoPane.Write(w.Content, w.Due, w.Gain, w.Loss),
@@ -1454,10 +1454,10 @@ public sealed class MainWindow : FxStage
         }
         else if (builtin == Builtin.ResetLiking)
         {
-            var choice = Notice.Ask(Front, chatPane.Nickname + " 호감도를 0 으로 되돌릴게.\n(지금 " + chatPane.Liking + ")", "초기화", "취소");
+            var choice = Notice.Ask(Front, chatPane.Nickname + " 호감도를 0 으로 되돌릴게.\n(지금 " + chatPane.Mind.Liking + ")", "초기화", "취소");
             if (choice == 0)
             {
-                chatPane.ResetLiking();
+                chatPane.Mind.ResetLiking();
                 SetPrompt("호감도 0 으로 돌려놨어!");
             }
         }
@@ -1525,7 +1525,7 @@ public sealed class MainWindow : FxStage
         chatPane.SetNoteOptions(settings.SecretNotes, settings.NoteSingleClick);
         chatPane.SetTypingDelay(settings.TypingDelay, settings.TypingMsPerByte);
         chatPane.SetThinking(settings.ChatThinking);
-        chatPane.ReloadLiking();
+        chatPane.Mind.Reload();
         SwitchChat();
         if (aurora && !settings.IsHotkeyAurora)
             LeaveAurora();
