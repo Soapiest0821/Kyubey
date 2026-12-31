@@ -10,7 +10,7 @@ public sealed class Builtin
     public static readonly Builtin New = new("new", "새로 등록하기");
     public static readonly Builtin Edit = new("edit", "등록해둔 거 고치기");
     public static readonly Builtin Scan = new("scan", "설치된 앱 순회", "순회");
-    public static readonly Builtin Settings = new("settings", "설정 (폴더 · 마도카 그림 · 할 일 색 · 투명도)", "설정", "setup");
+    public static readonly Builtin Settings = new("settings", "설정 (폴더 · 캐릭터 그림 · 할 일 색 · 투명도)", "설정", "setup");
     public static readonly Builtin Capture = new("캡쳐", "화면 잘라서 복사/검색 (Win+Alt+Z)", "캡처", "capture");
     public static readonly Builtin Restart = new("restart", Core.Paths.RepoRoot != null ? "새로 빌드해서 다시 켜기" : "다시 켜기", "ㄱㄷ");
     public static readonly Builtin Exit = new("exit", "위젯 끄기");

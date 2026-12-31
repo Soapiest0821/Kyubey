@@ -22,11 +22,11 @@ public static class MascotFitDialog
     {
         var popup = new FxStage();
         var title = new FxLabel("🖼 " + name + " 그림 크기", "notice-title");
-        var body = new FxLabel("기본 마도카보다 옆으로 넓은 그림이야. 어떻게 세울까?\n점선이 기본 마도카 자리야.", "notice-message") { WrapText = true };
+        var body = new FxLabel("기본 자리보다 옆으로 넓은 그림이야. 어떻게 세울까?\n점선이 기본 자리야.", "notice-message") { WrapText = true };
 
         bool? picked = null;
-        var width = Card(image, true, "가로에 맞추기", "마도카 너비 안에 쏙. 대신 키가 작아져", current);
-        var height = Card(image, false, "왼쪽으로 넓게", "마도카 키 그대로. 넘치는 만큼 왼쪽을 가려", !current);
+        var width = Card(image, true, "가로에 맞추기", "기본 너비 안에 쏙. 대신 키가 작아져", current);
+        var height = Card(image, false, "왼쪽으로 넓게", "기본 키 그대로. 넘치는 만큼 왼쪽을 가려", !current);
         width.Click += () =>
         {
             picked = true;

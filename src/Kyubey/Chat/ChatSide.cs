@@ -121,10 +121,18 @@ internal sealed partial class ChatSide : FxVBox
         ImageSource? avatar = ChatAvatar.Image(profile);
         var image = avatar ?? SettingsDialog.LoadMascot(profile, settings.MascotImages.GetValueOrDefault(profile.Id));
         var zoom = avatar != null ? 1 : MascotZoom;
-        var name = chat.Nickname + (profile == settings.MainPartner ? " ♥" : "");
+        var name = chat.Nickname;
         var status = chat.StatusText;
-        content.Add(MemberRow(image, name, status, zoom,
-            row => ProfileCard.Show(row, profile, image, name, status, zoom, chat.FocusInput)));
+        var partner = MemberRow(image, name, status, zoom,
+            row => ProfileCard.Show(row, profile, image, name, status, zoom, chat.FocusInput));
+        partner.MouseRightButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            var changing = ChatAvatar.Busy(profile);
+            var change = new FxMenuItem(changing ? "프사 바꾸는 중…" : "프사 바꾸기", () => ChangeAvatar(profile)) { Disabled = changing };
+            new FxContextMenu(change).ShowAtMouse(partner);
+        };
+        content.Add(partner);
 
         var myName = ProfileCard.DisplayName(settings.MyName);
         content.Add(MemberRow(ProfileCard.Picture(settings.MyImage), myName, settings.MyStatus, 1,
@@ -133,6 +141,15 @@ internal sealed partial class ChatSide : FxVBox
                 RefreshMembers();
                 chat.FocusInput();
             })));
+    }
+
+    /// <summary>상대 프사를 다른 그림으로 바꾼다 (LLM 은 안 부른다)</summary>
+    private async void ChangeAvatar(ChatProfile profile)
+    {
+        if (await ChatAvatar.Change(profile))
+            RefreshMembers();
+        else
+            Toast.Show("다른 프사를 못 찾았어");
     }
 
     /// <summary>디스코드 멤버 목록처럼 — 프로필 사진, 그 옆에 닉네임과 상태 메시지</summary>
@@ -155,10 +172,11 @@ internal sealed partial class ChatSide : FxVBox
 
     // ── 톡서랍 ──
 
-    /// <summary>이 대화에 오간 사진과 링크, 최근 것부터. 지운 말은 빼고, 비밀 쪽지 속 링크도 안 꺼낸다</summary>
+    /// <summary>이 대화에 오간 사진 · 파일 · 링크, 최근 것부터. 지운 말은 빼고, 비밀 쪽지 속 링크도 안 꺼낸다</summary>
     private void DrawDrawer()
     {
-        var pictures = new List<string>();
+        var pictures = new List<(string File, string? Source)>();
+        var files = new List<ChatHistory.Line>();
         var links = new List<string>();
         var lines = chat.Lines;
         for (var i = lines.Count - 1; i >= 0; i--)
@@ -170,7 +188,12 @@ internal sealed partial class ChatSide : FxVBox
             {
                 var file = Paths.Resolve(line.Image);
                 if (File.Exists(file))
-                    pictures.Add(file);
+                    pictures.Add((file, line.PictureSource));
+            }
+            else if (line.File != null)
+            {
+                if (File.Exists(Paths.Resolve(line.File)))
+                    files.Add(line);
             }
             else if (!line.Note)
             {
@@ -180,18 +203,24 @@ internal sealed partial class ChatSide : FxVBox
             }
         }
 
-        if (pictures.Count == 0 && links.Count == 0)
+        if (pictures.Count == 0 && files.Count == 0 && links.Count == 0)
         {
-            content.Add(Empty("아직 사진도 링크도 없어"));
+            content.Add(Empty("아직 사진도 파일도 링크도 없어"));
             return;
         }
         if (pictures.Count > 0)
         {
             content.Add(Heading("사진 " + pictures.Count));
             var tiles = new FxFlowPane(4, 4);
-            foreach (var file in pictures)
-                tiles.Children.Add(ThumbOf(file));
+            foreach (var (file, source) in pictures)
+                tiles.Children.Add(ThumbOf(file, source));
             content.Add(tiles);
+        }
+        if (files.Count > 0)
+        {
+            content.Add(Heading("파일 " + files.Count));
+            foreach (var line in files)
+                content.Add(FileRow(line));
         }
         if (links.Count > 0)
         {
@@ -213,7 +242,7 @@ internal sealed partial class ChatSide : FxVBox
     }
 
     /// <summary>가운데를 정사각형으로 자른 사진. 누르면 말풍선을 누른 것처럼 크게 뜬다</summary>
-    private FrameworkElement ThumbOf(string file)
+    private FrameworkElement ThumbOf(string file, string? source)
     {
         var view = FxImages.View(FxImages.Load(file, (int)(Thumb * 2)), Thumb, Thumb);
         view.Stretch = Stretch.UniformToFill;
@@ -222,10 +251,23 @@ internal sealed partial class ChatSide : FxVBox
         box.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            ChatImage.Popup(Window.GetWindow(this), file);
+            ChatImage.Popup(Window.GetWindow(this), file, source);
             chat.FocusInput();
         };
         return box;
+    }
+
+    private static FxLabel FileRow(ChatHistory.Line line)
+    {
+        var name = ChatFile.NameOf(line);
+        var label = new FxLabel("📄 " + name, "chat-side-link") { Cursor = Cursors.Hand, MaxWidth = double.MaxValue };
+        FxTooltip.Install(label, name);
+        label.MouseLeftButtonUp += (_, e) =>
+        {
+            e.Handled = true;
+            ChatFile.Open(line.File);
+        };
+        return label;
     }
 
     private static FxLabel LinkRow(string url)

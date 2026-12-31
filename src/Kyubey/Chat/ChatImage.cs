@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using Kyubey.Core;
 using Kyubey.Fx;
 using Kyubey.Fx.Styling;
+using Kyubey.Ui;
 
 namespace Kyubey.Chat;
 
@@ -28,9 +29,11 @@ public static class ChatImage
     private const double Corner = 14;
     private const double PopupShare = 0.8;
 
-    /// <summary>상대한테 들려줄 글. 못 읽은 사진은 왔다는 것만</summary>
-    public static string Spoken(ChatHistory.Line line)
+    /// <summary>상대한테 들려줄 글. 못 읽은 사진은 왔다는 것만. brief 면 문서는 앞부분만</summary>
+    public static string Spoken(ChatHistory.Line line, bool brief = false)
     {
+        if (line.File != null)
+            return ChatFile.Spoken(line, brief);
         if (line.Image == null)
             return line.Text;
         var who = line.Mine ? "상대가" : "내가";
@@ -124,7 +127,10 @@ public static class ChatImage
         return Paths.Relative(file);
     }
 
-    /// <summary>말풍선 자리에 놓을 그림. 파일이 없어졌으면 null — 부르는 쪽이 글 말풍선으로 그린다</summary>
+    /// <summary>
+    /// 말풍선 자리에 놓을 그림. 파일이 없어졌으면 null — 부르는 쪽이 글 말풍선으로 그린다.
+    /// 오른쪽 클릭 메뉴도 부르는 쪽이 단다 (여기서 달면 수다의 말풍선 메뉴가 가려진다).
+    /// </summary>
     public static FrameworkElement? Bubble(ChatHistory.Line line)
     {
         var file = Paths.Resolve(line.Image);
@@ -138,9 +144,8 @@ public static class ChatImage
         box.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            Popup(Window.GetWindow(box), file);
+            Popup(Window.GetWindow(box), file, line.PictureSource);
         };
-        OfferOriginal(box, file);
         return box;
     }
 
@@ -159,11 +164,11 @@ public static class ChatImage
     }
 
     /// <summary>사진을 팝업으로 크게 보이고 닫힐 때까지 기다린다</summary>
-    public static void Popup(Window? owner, string file)
+    public static void Popup(Window? owner, string file, string? source = null)
     {
         var image = FxImages.Load(file);
         if (image != null)
-            Popup(owner, image, file);
+            Popup(owner, image, file, source);
     }
 
     /// <summary>줄여 읽어둔 그림은 원본으로 다시 읽어 크게 보인다</summary>
@@ -172,10 +177,10 @@ public static class ChatImage
         if (shown is BitmapImage { UriSource: { IsFile: true } uri })
             Popup(owner, uri.LocalPath);
         else
-            Popup(owner, shown, null);
+            Popup(owner, shown, null, null);
     }
 
-    private static void Popup(Window? owner, ImageSource image, string? file)
+    private static void Popup(Window? owner, ImageSource image, string? file, string? source)
     {
         if (image is not BitmapSource bitmap || bitmap.PixelWidth <= 0)
             return;
@@ -184,7 +189,7 @@ public static class ChatImage
         var scale = Math.Min(1, PopupShare * Math.Min(screen.Width / bitmap.PixelWidth, screen.Height / bitmap.PixelHeight));
         var picture = new FxStack(Rounded(image, new Size(bitmap.PixelWidth * scale, bitmap.PixelHeight * scale)));
         if (file != null)
-            OfferOriginal(picture, file);
+            OfferOriginal(picture, file, source);
         var close = new FxButton("닫기", "dialog-button-primary") { IsDefault = true };
         close.Click += dialog.Close;
         var buttons = new FxHBox(close) { Alignment = Pos.CenterRight };
@@ -195,20 +200,26 @@ public static class ChatImage
         dialog.ShowAndWait(owner);
     }
 
-    private static void OfferOriginal(FrameworkElement picture, string file)
+    /// <summary>오른쪽 클릭에 "원본 보기" 하나만 든 메뉴를 단다</summary>
+    public static void OfferOriginal(FrameworkElement picture, string file, string? source)
     {
         picture.MouseRightButtonUp += (_, e) =>
         {
             e.Handled = true;
-            var menu = new FxContextMenu(OriginalItem(file));
+            var menu = new FxContextMenu(OriginalItem(file, source));
             menu.AddClass("chat-menu");
             menu.ShowAtMouse(picture);
         };
     }
 
-    /// <summary>"원본 보기" — 저장된 사진 파일을 윈도우의 사진 뷰어로 연다</summary>
-    public static FxMenuItem OriginalItem(string file) => new("원본 보기", () => Task.Run(() =>
+    /// <summary>"원본 보기" — 웹에서 찾은 사진이면 원래 올라온 페이지를, 출처가 없으면 저장된 파일을 연다</summary>
+    public static FxMenuItem OriginalItem(string file, string? source) => new("원본 보기", () => Task.Run(() =>
     {
+        if (source != null)
+        {
+            Browser.Open(source);
+            return;
+        }
         try
         {
             Process.Start(new ProcessStartInfo(Paths.Resolve(file)) { UseShellExecute = true });

@@ -15,6 +15,9 @@ namespace Kyubey.Fx;
 /// </summary>
 public class FxContextMenu
 {
+    /// <summary>그림자가 번질 자리. 팝업 창은 속 크기에 딱 맞아서, 안 비워두면 그림자가 네모나게 잘린다</summary>
+    private const double ShadowRoom = 14;
+
     private readonly Popup popup;
     private readonly Border root;
     private readonly FxVBox list = new();
@@ -32,6 +35,7 @@ public class FxContextMenu
         root.Child = list;
         root.Focusable = true;
         root.FocusVisualStyle = null;
+        root.Margin = new Thickness(ShadowRoom);
         // CSS 가 없을 때 기본 모양
         root.Background = Brushes.White;
         popup = new Popup
@@ -57,16 +61,21 @@ public class FxContextMenu
     public bool IsShowing => popup.IsOpen;
 
     /// <summary>화면 좌표(장치 독립 픽셀)에 띄운다. owner 는 시트 · 글꼴을 물려줄 요소</summary>
-    public void Show(FrameworkElement owner, Point screen)
+    public void Show(FrameworkElement owner, Point screen) => Open(owner, PlacementMode.Absolute, screen.X, screen.Y);
+
+    /// <summary>요소 바로 위(왼쪽 맞춤)에 — 화면 아래쪽 단추용</summary>
+    public void ShowAbove(FrameworkElement anchor) => Open(anchor, PlacementMode.Top, 0, -4);
+
+    private void Open(FrameworkElement owner, PlacementMode placement, double x, double y)
     {
         Build();
         var window = Window.GetWindow(owner);
         Css.SetSheet(root, window != null ? Css.GetSheet(window) : StyleSheets.Dialog);
         root.SetValue(TextElement.FontFamilyProperty, owner.GetValue(TextElement.FontFamilyProperty));
         popup.PlacementTarget = owner;
-        popup.Placement = PlacementMode.Absolute;
-        popup.HorizontalOffset = screen.X;
-        popup.VerticalOffset = screen.Y;
+        popup.Placement = placement;
+        popup.HorizontalOffset = x;
+        popup.VerticalOffset = y;
         Showing?.Invoke();
         popup.IsOpen = true;
         Css.RestyleTree(root);

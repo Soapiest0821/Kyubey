@@ -86,20 +86,10 @@ public sealed partial class ChatPane : Grid
         왜 미뤘냐고 따지고, 내일은 진짜 꼭 하라고 다짐을 받아. 밀려 있던 걸 또 미룬 거면 더 단단히.
         """;
 
-    private const string Feeling = """
+    private const string WaitAckGuide = """
         (이건 상대가 친 말이 아니라 위젯이 끼워 넣은 안내야. 이 괄호 안 얘기는 절대 입 밖에 내지 마.)
-        상대가 너한테 비밀 쪽지를 한 장 달래. 지금 네가 상대한테 품고 있는 마음을 솔직하게 적어줘.
-        지금 네 호감도는 {호감도} 야. 숫자는 적지 말고, 그 마음의 온도 그대로 —
-        좋으면 수줍게든 대놓고든 좋다고, 서운하거나 얄미우면 그것도 숨기지 말고.
-        방금까지 나눈 얘기와 그동안 있었던 일을 짚어서, 이 사람한테만 쓰는 쪽지처럼.
-        """;
-
-    private const string CallOutGuide = """
-        (이건 상대가 친 말이 아니라 위젯이 끼워 넣은 안내야. 이 괄호 안 얘기는 절대 입 밖에 내지 마.)
-        하던 얘기와는 상관없이, {이름}로서 지금 네 머릿속에 있는 걸 먼저 꺼내서 말을 걸어줘 —
-        오늘 있었던 일, 요즘 빠져 있는 것, 문득 든 생각이나 기분, 친구들이나 가족 얘기 같은 거.
-        시켜서 하는 말 말고 네가 하고 싶어서 꺼내는 말처럼, 네 감정과 생각을 담아서.
-        상대한테 질문부터 던지지는 말고, 네 얘기로 시작해.
+        상대가 방금 잠깐 기다려 달래. 알겠다는 대답만 네 말투로 아주 짧게 한마디 해줘 — "ㅇㅇ", "ㅇㅋ", "알았어", "응 천천히 와" 같은 거.
+        10자 안쪽으로 딱 한 줄만. 하던 얘기에 답하거나 뭘 묻지는 말고, [[ ]] 표시도 달지 마.
         """;
 
     private const string Common = "공통";
@@ -179,7 +169,38 @@ public sealed partial class ChatPane : Grid
     private const double SwipeMax = 80;
     private const string PromptTail = "한테 말 걸기";
     private const long NudgeAfterMs = 5 * 60 * 60 * 1000L;
+    /// <summary>먼저 말 걸 때가 되면 1분마다 이 확률로 건다 — 평균 1시간 반쯤 뒤, 아무 때나</summary>
+    private const double NudgeChancePerMinute = 1.0 / 90;
+    private const long NudgeBackoffMaxMs = 7 * 24 * HourMs;
+    /// <summary>기다리는 말을 읽고 이만큼 답이 없으면 호감도가 깎이고, 늦게 보낸 답에 그만큼 걸렸다고 적어둔다</summary>
+    private const long ReadIgnoreMs = 2 * HourMs;
+    /// <summary>기다리는 말을 이만큼 안 읽고 있다가 답하면 그만큼 걸렸다고 적어둔다</summary>
+    private const long LongUnreadMs = 12 * HourMs;
+    /// <summary>내 마지막 말에서 이만큼 넘게 지나 다시 말을 걸면 상대가 오랜만이라는 티를 낸다</summary>
+    private const long ReunionMs = 7 * 24 * HourMs;
+    private const int IgnoreSting = 3;
+    private const int IgnoreStingStep = 2;
+    private const int IgnoreStingMax = 10;
+    private static readonly string[] ignoreReasons =
+    {
+        "읽었으면서 답이 없네…",
+        "읽씹이야…?",
+        "나 혼자 기다렸잖아",
+        "답 기다렸는데…",
+        "바쁜 거겠지… 그래도 서운해",
+    };
     private const long FocusBounceMs = 2000;
+    private const long ReplyWaitMs = 3000;
+    private const long ReplyWaitLongMs = 5000;
+    private const long ReplyWaitMaxMs = 10000;
+    /// <summary>길게 치는 중이라 상대가 기다릴 때 다시 돌아보는 틈</summary>
+    private const int HoldCheckMs = 300;
+    /// <summary>기다려 달라는 말에 대답도 없이 그냥 기다릴 확률</summary>
+    private const double WaitAckSkipChance = 0.15;
+    /// <summary>대답이 너무 바로 뜨지 않게 두는 틈</summary>
+    private const int WaitAckMinMs = 800;
+    /// <summary>이보다 길면 짧은 대답이 아니라 딴소리라 버린다</summary>
+    private const int WaitAckMaxChars = 20;
 
     private readonly ILlmClient llm;
     private readonly ChatProfile profile;
@@ -215,6 +236,7 @@ public sealed partial class ChatPane : Grid
     private readonly FxLabel likingLabel = new("", "chat-liking");
     private bool showLiking = true;
     private IReadOnlyList<string>? likingEmojis;
+    private string? likingReasons;
     private bool proactive = true;
     private bool useNotes = true;
     private bool noteSingleClick;
@@ -225,7 +247,13 @@ public sealed partial class ChatPane : Grid
     private readonly FxHBox replyBar = new(6);
     private readonly Image attachedView = new() { Height = AttachThumb, MaxWidth = AttachThumb * 2, Stretch = Stretch.Uniform };
     private readonly FxHBox attachBar = new(8);
+    private readonly FxHBox noteBar = new(6);
+    /// <summary>다음에 보내는 말을 비밀 쪽지로 접어 올릴지 (+ 메뉴)</summary>
+    private bool noteNext;
     private string? attached;
+    /// <summary>입력칸 위에 올려둔 문서. 사진(attached)과 둘 중 하나만 올라간다</summary>
+    private ChatFile.Taken? attachedFile;
+    private readonly FxLabel attachedName = new("", "chat-reply-bar-text");
     private ChatHistory.Line? replyTo;
     private ChatHistory.Line? editing;
 
@@ -245,15 +273,23 @@ public sealed partial class ChatPane : Grid
     private FrameworkElement? waitingRow;
     private bool pending;
     private bool queued;
+    /// <summary>내가 마지막으로 치거나 보낸 뒤 이만큼 조용하면 상대가 답한다. 켜져 있는 동안 늘기만 한다 (NextWait)</summary>
+    private long replyWaitMs = ReplyWaitMs;
+    private long lastInputAt;
+    private readonly DispatcherTimer replyClock = new();
     private ChatHistory.Line? quoteNext;
     private WebPicture.Found? pictureNext;
-    private readonly HashSet<string> sentPictures = new();
+    /// <summary>말풍선을 다 올린 뒤에 올릴 서류</summary>
+    private ChatFile.Taken? paperNext;
     private bool greeted;
     private int unread;
     private int era;
     private long readAt;
     private long focusAt;
-    private long prevFocusAt;
+    private long waitingAt;
+    private long waitReadAt;
+    private long stungAt;
+    private int ignoredNudges;
     private long talkedAt;
     private long nudgedAt;
     private string todoNaggedOn = "";
@@ -264,7 +300,6 @@ public sealed partial class ChatPane : Grid
     private Func<List<TodoLine>> todoItems = () => new List<TodoLine>();
     private Action<string> onMadoka = _ => { };
     private long blurAt;
-    private string lastText = "";
     /// <summary>말풍선 폭 — 대화 칸 폭의 70%. 대화 칸 폭이 바뀌면 그려둔 말풍선들도 따라간다</summary>
     private readonly List<FrameworkElement> sized = new();
 
@@ -290,8 +325,12 @@ public sealed partial class ChatPane : Grid
         {
             if (silenceCaughtUp)
                 RollSilence();
+            StingIfIgnored();
+            if (Random.Shared.NextDouble() < NudgeChancePerMinute)
+                MaybeNudge();
         };
         silenceClock.Start();
+        replyClock.Tick += (_, _) => AskIfQuiet();
         EmojiPicker.SetUsed(UsedEmojis);
 
         var hint = new FxLabel("Esc / ← 로 나가기", "chat-hint");
@@ -321,7 +360,7 @@ public sealed partial class ChatPane : Grid
         };
 
         // 입력칸 오른쪽 끝에 얹은 이모지 단추 — 판을 띄워두고 여러 개 골라 넣을 수 있다
-        var emojiButton = new FxButton("🙂", "chat-emoji-button") { Focusable = false, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        var emojiButton = new FxButton("🙂", "chat-emoji-button") { Focusable = false, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 36, 0) };
         emojiButton.Click += () => EmojiPicker.Show(emojiButton, false, emoji =>
         {
             input.SelectedText = emoji;
@@ -329,12 +368,12 @@ public sealed partial class ChatPane : Grid
             input.SelectionLength = 0;
             input.Focus();
         });
-        var imageButton = new FxButton("📎", "chat-emoji-button") { Focusable = false, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 36, 0) };
-        imageButton.Click += ChooseImage;
+        var plusButton = new FxButton("+", "chat-emoji-button", "chat-plus-button") { Focusable = false, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+        plusButton.Click += () => PlusMenu().ShowAbove(plusButton);
         var inputBox = new Grid();
         inputBox.Children.Add(input);
-        inputBox.Children.Add(imageButton);
         inputBox.Children.Add(emojiButton);
+        inputBox.Children.Add(plusButton);
         var inputRow = new Border { Child = inputBox, Padding = new Thickness(0, 10, 0, 0) };
 
         replyLabel.Cursor = Cursors.Hand;
@@ -355,24 +394,36 @@ public sealed partial class ChatPane : Grid
         RenderOptions.SetBitmapScalingMode(attachedView, BitmapScalingMode.HighQuality);
         var cancelAttach = new FxButton("✕", "chat-reply-cancel") { Focusable = false };
         cancelAttach.Click += DropAttached;
-        attachBar.Add(attachedView, FxRegion.Spacer(), cancelAttach);
+        attachedName.MaxWidth = double.MaxValue;
+        FxBox.SetGrow(attachedName, true);
+        attachBar.Add(attachedView, attachedName, cancelAttach);
         Css.Add(attachBar, "chat-reply-bar");
         attachBar.Alignment = Pos.CenterLeft;
         ShowAttached(null);
-        var bottom = new FxVBox(replyBar, attachBar, inputRow);
 
-        // 탐색기나 브라우저에서 끌어다 놓은 그림
+        var noteLabel = new FxLabel("💌 비밀 쪽지로 보내기", "chat-reply-bar-text");
+        var cancelNote = new FxButton("✕", "chat-reply-cancel") { Focusable = false };
+        cancelNote.Click += () => SetNoteNext(false);
+        noteBar.Add(noteLabel, FxRegion.Spacer(), cancelNote);
+        Css.Add(noteBar, "chat-reply-bar");
+        noteBar.Alignment = Pos.CenterLeft;
+        SetNoteNext(false);
+        var bottom = new FxVBox(replyBar, noteBar, attachBar, inputRow);
+
+        // 탐색기나 브라우저에서 끌어다 놓은 그림 · 문서
         AllowDrop = true;
         Background = Brushes.Transparent;
         DragOver += (_, e) =>
         {
-            e.Effects = HoldsImage(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Effects = HoldsImage(e.Data) || FileIn(e.Data) != null ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         };
         Drop += (_, e) =>
         {
             if (ImageIn(e.Data) is { } dropped)
                 Attach(dropped);
+            else if (FileIn(e.Data) is { } file)
+                AttachFile(file);
             e.Handled = true;
         };
 
@@ -392,15 +443,7 @@ public sealed partial class ChatPane : Grid
         // Esc 는 수다 화면 통째로 받는다 — 포커스가 입력칸을 떠나 있어도 나가지게
         PreviewKeyDown += HandleExit;
         input.PreviewKeyDown += HandleKey;
-        // 끝에 \ 를 치면 Enter 없이 그 자리에서 말풍선을 끊어 올린다 — 상대는 안 부른다
-        input.TextChanged += (_, _) =>
-        {
-            var was = lastText;
-            var now = input.Text;
-            lastText = now;
-            if (editing == null && now == was + "\\" && BreaksNow(now))
-                Dispatcher.BeginInvoke(Send, DispatcherPriority.Input);
-        };
+        input.TextChanged += (_, _) => NoteInput();
         // 포커스를 받으면 못 보낸 말을 다시 던지거나 먼저 말을 걸고, 화면을 떠나며 잃으면 읽은 때로 찍는다
         input.GotKeyboardFocus += (_, _) => OnFocus();
         input.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(() =>
@@ -429,12 +472,15 @@ public sealed partial class ChatPane : Grid
         var seen = presence.Load();
         readAt = seen.ReadAt;
         focusAt = seen.FocusAt;
-        prevFocusAt = focusAt;
         talkedAt = seen.TalkedAt;
         nudgedAt = seen.NudgedAt;
         todoNaggedOn = seen.TodoNaggedOn ?? "";
         clearedAt = seen.ClearedAt;
         silenceRolledTo = seen.SilenceRolledTo;
+        waitingAt = seen.WaitingAt;
+        waitReadAt = seen.WaitReadAt;
+        stungAt = seen.StungAt;
+        ignoredNudges = seen.IgnoredNudges;
         liking = affection.Load();
         ShowLikingLabel();
         ShowName();
@@ -516,21 +562,25 @@ public sealed partial class ChatPane : Grid
         if (blurAt > 0 && now - blurAt < FocusBounceMs)
             return;
 
-        prevFocusAt = focusAt;
         focusAt = now;
         SavePresence();
 
         silenceCaughtUp = true;
         RollSilence();
-
-        if (!Reading)
-            MaybeNudge();
     }
 
     private void MarkRead()
     {
         readAt = Days.NowMs();
+        NoteSeen();
         SavePresence();
+    }
+
+    /// <summary>기다리는 말을 처음 본 때를 찍어둔다 — 안 읽은 시간과 읽고 답 안 한 시간을 가르는 자리</summary>
+    private void NoteSeen()
+    {
+        if (waitingAt > 0 && waitReadAt == 0 && lines.Count > 0 && !lines[^1].Mine)
+            waitReadAt = Days.NowMs();
     }
 
     private bool LeftScreen()
@@ -625,6 +675,8 @@ public sealed partial class ChatPane : Grid
     /// <summary>상대 그림을 눌러서 이 화면으로 들어올 때</summary>
     public void Enter()
     {
+        NoteSeen();
+        SavePresence();
         SetUnread(0);
         side.Reset();
         MaybeRewriteStatus();
@@ -649,7 +701,10 @@ public sealed partial class ChatPane : Grid
             archive.Save(lines, affection.SnapshotOf(liking));
         else
             foreach (var line in lines)
+            {
                 ChatImage.Delete(line.Image);
+                ChatImage.Delete(line.File);
+            }
         lines.Clear();
         store.Save(lines);
         affection.ClearHistory(liking);
@@ -659,12 +714,17 @@ public sealed partial class ChatPane : Grid
         folding = false;
         pending = false;
         queued = false;
+        replyClock.Stop();
         CancelReply();
+        SetNoteNext(false);
         side.Refresh();
         SetUnread(0);
         greeted = true;
         clearedAt = Days.NowMs();
         silenceRolledTo = clearedAt;
+        waitingAt = 0;
+        waitReadAt = 0;
+        ignoredNudges = 0;
         SavePresence();
         Render();
 
@@ -704,12 +764,92 @@ public sealed partial class ChatPane : Grid
     {
         if (asking || !Silent)
             return;
-        var pick = afterClear[Random.Shared.Next(afterClear.Length)];
+        var openings = profile.OpeningLines ?? afterClear;
+        var pick = openings[Random.Shared.Next(openings.Count)];
+        StartWaiting();
         asking = true;
         Say(Split(pick), 0, era, 0, false, Days.NowMs());
     }
 
-    private void SavePresence() => presence.Save(readAt, focusAt, talkedAt, nudgedAt, todoNaggedOn, clearedAt, silenceRolledTo);
+    private void SavePresence() => presence.Save(new Presence.Snapshot
+    {
+        ReadAt = readAt, FocusAt = focusAt, TalkedAt = talkedAt, NudgedAt = nudgedAt, TodoNaggedOn = todoNaggedOn,
+        ClearedAt = clearedAt, SilenceRolledTo = silenceRolledTo, WaitingAt = waitingAt, WaitReadAt = waitReadAt, StungAt = stungAt, IgnoredNudges = ignoredNudges,
+    });
+
+    /// <summary>상대가 먼저 말을 꺼냈거나 물어봤다 — 내 답을 기다리기 시작한다 (이미 기다리던 중이면 그때부터 계속)</summary>
+    private void StartWaiting() => StartWaiting(Days.NowMs());
+
+    private void StartWaiting(long at)
+    {
+        if (waitingAt > 0)
+            return;
+        waitingAt = at;
+        waitReadAt = 0;
+        SavePresence();
+    }
+
+    /// <summary>기다리던 말에 드디어 답할 때 — 안 읽고 둔 시간, 읽고도 답 안 한 시간이 길었으면 내 줄에 적어둔다</summary>
+    private void StopWaiting(ChatHistory.Line mine)
+    {
+        if (waitingAt == 0)
+            return;
+        ChatHistory.Line? theirs = null;
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            if (lines[i] == mine)
+                continue;
+            if (lines[i].Mine)
+                break;
+            theirs = lines[i];
+            break;
+        }
+        if (theirs != null)
+        {
+            var seenAt = waitReadAt > 0 ? waitReadAt : mine.At;
+            var unread = seenAt - theirs.At;
+            var ignored = mine.At - seenAt;
+            if (unread >= LongUnreadMs)
+                mine.UnreadMs = unread;
+            if (ignored >= ReadIgnoreMs)
+                mine.IgnoredMs = ignored;
+        }
+        waitingAt = 0;
+        waitReadAt = 0;
+        ignoredNudges = 0;
+    }
+
+    private const string LateMarkHead = "[네 말을 ";
+
+    /// <summary>늦게 보낸 내 답 앞에 붙여 상대가 기억하게 하는 표시</summary>
+    private static string LateMark(ChatHistory.Line line)
+    {
+        if (!line.Mine || line.UnreadMs == 0 && line.IgnoredMs == 0)
+            return "";
+        var parts = new List<string>();
+        if (line.UnreadMs > 0)
+            parts.Add(LateMarkHead + Ago(line.UnreadMs) + " 동안 안 읽고 있다가");
+        if (line.IgnoredMs > 0)
+            parts.Add((line.UnreadMs > 0 ? "읽고 나서도 " : LateMarkHead + "읽고도 ") + Ago(line.IgnoredMs) + " 동안 답을 안 하다가");
+        return string.Join(", ", parts) + " 보낸 답] ";
+    }
+
+    /// <summary>먼저 건 말을 다 읽고도 한참 답이 없으면 호감도를 한 번 깎는다. 연달아 씹힐수록 더 많이</summary>
+    private void StingIfIgnored()
+    {
+        if (waitingAt == 0 || stungAt == waitingAt || asking || lines.Count == 0)
+            return;
+        var last = lines[^1];
+        var seenAt = waitReadAt > 0 ? waitReadAt : readAt;
+        if (last.Mine || readAt < last.At || Days.NowMs() - seenAt < ReadIgnoreMs)
+            return;
+        var delta = -Math.Min(IgnoreStingMax, IgnoreSting + IgnoreStingStep * ignoredNudges);
+        liking += delta;
+        stungAt = waitingAt;
+        SavePresence();
+        affection.ChangeTo(liking, delta, ignoreReasons[Random.Shared.Next(ignoreReasons.Length)], waitingAt);
+        ShowLikingLabel();
+    }
 
     // ── 호감도 · 이름 · 프롬프트 ──
 
@@ -722,10 +862,11 @@ public sealed partial class ChatPane : Grid
         ShowLikingLabel();
     }
 
-    public void SetLikingDisplay(bool show, IReadOnlyList<string>? emojis)
+    public void SetLikingDisplay(bool show, IReadOnlyList<string>? emojis, string? reasons)
     {
         showLiking = show;
         likingEmojis = emojis;
+        likingReasons = reasons;
         ShowLikingLabel();
     }
 
@@ -733,6 +874,8 @@ public sealed partial class ChatPane : Grid
     {
         useNotes = use;
         noteSingleClick = singleClick;
+        if (!use)
+            SetNoteNext(false);
         Render();
     }
 
@@ -746,7 +889,7 @@ public sealed partial class ChatPane : Grid
 
     public bool NoteSingleClick => noteSingleClick;
 
-    public Func<Affection.Change, bool> ReasonRevealed => affection.Revealed(proactive);
+    public Func<Affection.Change, bool> ReasonRevealed => affection.Revealed(proactive, likingReasons);
 
     /// <summary>호감도와 기억을 파일에서 다시 읽는다 — 파트너를 바꿔 저장하면 이 화면 밖에서 고쳐 쓰니까</summary>
     public void ReloadLiking()
@@ -808,17 +951,17 @@ public sealed partial class ChatPane : Grid
 
     public void SetProactive(bool on) => proactive = on;
 
-    /// <summary>머리말 오른쪽에 상대 고르기 목록을 띄운다. 파트너(main)는 ♥. onPick 이 null 이면 숨긴다</summary>
-    public void SetPartnerPicker(ChatProfile? main, Action<ChatProfile>? onPick)
+    /// <summary>머리말 오른쪽에 상대 고르기 목록을 띄운다. onPick 이 null 이면 숨긴다</summary>
+    public void SetPartnerPicker(Action<ChatProfile>? onPick)
     {
         partnerPicker.Visibility = onPick != null ? Visibility.Visible : Visibility.Collapsed;
         pickerHandler = null;
         if (onPick == null)
             return;
-        string Label(ChatProfile item) => (item == profile ? Nickname : item.DisplayName) + (item == main ? " ♥" : "");
+        string Label(ChatProfile item) => item == profile ? Nickname : item.DisplayName;
         partnerPicker.CellFactory = (cell, item) => cell.Text = Label(item);
         partnerPicker.ButtonCellFactory = (cell, item) => cell.Text = item == null ? "" : Label(item);
-        partnerPicker.SetItems(ChatProfile.All);
+        partnerPicker.SetItems(profile.Series.Members);
         partnerPicker.Value = profile;
         pickerHandler = onPick;
         if (!pickerHooked)
@@ -843,6 +986,7 @@ public sealed partial class ChatPane : Grid
         retired = true;
         era++;
         silenceClock.Stop();
+        replyClock.Stop();
         asking = false;
         HideWaiting();
         folding = false;
@@ -912,9 +1056,14 @@ public sealed partial class ChatPane : Grid
             CancelReply();
             return;
         }
-        if (attached != null)
+        if (attached != null || attachedFile != null)
         {
             DropAttached();
+            return;
+        }
+        if (noteNext)
+        {
+            SetNoteNext(false);
             return;
         }
         if (!OnEscFull())
@@ -937,13 +1086,19 @@ public sealed partial class ChatPane : Grid
             Send();
             return;
         }
-        // 복사해둔 게 그림이면 입력칸에 글로 넣는 대신 사진으로 올린다
+        // 복사해둔 게 그림 · 문서면 입력칸에 글로 넣는 대신 올려둔다
         if (key == Key.V && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && editing == null)
         {
-            if (ImageIn(Clipboard.GetDataObject()) is { } copied)
+            var clip = Clipboard.GetDataObject();
+            if (ImageIn(clip) is { } copied)
             {
                 e.Handled = true;
                 Attach(copied);
+            }
+            else if (FileIn(clip) is { } file)
+            {
+                e.Handled = true;
+                AttachFile(file);
             }
             return;
         }
@@ -958,9 +1113,8 @@ public sealed partial class ChatPane : Grid
     // ── 보내기 ──
 
     /// <summary>
-    /// 친 걸 말풍선으로 올리고 상대한테 넘긴다. \ 는 말풍선 끊기, \\ 는 \ 글자. 끝이 \ 면 말풍선만 올리고 상대는 안 부른다.
-    /// \ 하나만 보내면 상대가 먼저 말을 걸고 (CallOut), \\ 만 보내면 마음을 쪽지로 보낸다 (Confess).
-    /// 맨 앞이 \ 면 내 말이 비밀 쪽지 한 장으로 접혀 올라간다. 상대가 말하는 중에 보낸 말은 다 말한 뒤에 답한다 (queued).
+    /// 친 걸 말풍선 하나로 올린다. 상대는 바로 안 부르고, 내가 replyWaitMs 동안 더 안 치면 그때 부른다 (AskWhenQuiet).
+    /// 상대가 말하는 중에 보낸 말은 다 말한 뒤에 답한다 (queued).
     /// </summary>
     private void Send()
     {
@@ -969,64 +1123,193 @@ public sealed partial class ChatPane : Grid
             FinishEdit();
             return;
         }
-        var raw = input.Text.TrimEnd();
+        var text = input.Text.Trim();
         var picture = attached != null;
-        if (!picture && asking && (raw.Trim() == "\\" || raw.Trim() == "\\\\"))
-            return;
-        if (!picture && raw.Trim() == "\\")
-        {
-            ClearInput();
-            CallOut();
-            return;
-        }
-        if (!picture && raw.Trim() == "\\\\")
-        {
-            ClearInput();
-            Confess();
-            return;
-        }
-        var note = useNotes && StartsWithNote(raw);
-        var pieces = SplitMine(raw);
-        if (pieces.Count == 0 && !picture)
+        var document = attachedFile;
+        if (text.Length == 0 && !picture && document == null)
             return;
 
-        ClearInput();
+        NoteInput();
+        input.Clear();
         if (picture)
             AddImageLine();
-        if (pieces.Count == 0)
+        if (document != null)
+            AddFileLine(document);
+        if (text.Length > 0)
         {
+            var note = useNotes && noteNext;
+            SetNoteNext(false);
+            var waitingAlready = ToldToWait;
+            AddLine(text, true, Days.NowMs(), note);
+            if (!waitingAlready && ToldToWait && Random.Shared.NextDouble() >= WaitAckSkipChance)
+                AckWait(lines[^1]);
         }
-        else if (note)
-        {
-            AddLine(string.Join("\n", pieces), true, Days.NowMs(), true);
-        }
-        else
-        {
-            foreach (var piece in pieces)
-                AddLine(piece, true);
-        }
-        if (EndsWithBreak(raw))
-            return;
         if (asking)
         {
             queued = true;
             return;
         }
         pending = true;
-        Ask();
+        AskWhenQuiet();
     }
 
-    private void ClearInput()
+    /// <summary>입력칸의 + 를 누르면 뜨는 메뉴</summary>
+    private FxContextMenu PlusMenu()
     {
-        lastText = "";
-        input.Clear();
+        var menu = new FxContextMenu(new FxMenuItem("📎 사진 파일", ChooseImage), new FxMenuItem("📄 문서 파일", ChooseFile));
+        menu.AddClass("chat-menu");
+        if (useNotes)
+            menu.Items.Add(new FxMenuItem("💌 비밀 쪽지", () =>
+            {
+                SetNoteNext(true);
+                FocusInput();
+            }) { Disabled = editing != null });
+        return menu;
     }
+
+    private void SetNoteNext(bool on)
+    {
+        noteNext = on;
+        noteBar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ── 답 뜸 ──
+
+    /// <summary>
+    /// 내가 뭔가 쳤다 — 답 뜸을 처음부터 다시 잰다. 아직 답을 못 받은 채 뜸보다 늦게 이어 친 거면 뜸을 늘린다.
+    /// 상대 답이 올라온 뒤에 치는 건 답장이고, 길게 치다 멈칫하거나 기다려 달라고 한 동안은 어차피 기다려 주니 안 센다.
+    /// </summary>
+    private void NoteInput()
+    {
+        var now = Environment.TickCount64;
+        if ((pending || queued) && !Holding)
+            replyWaitMs = NextWait(replyWaitMs, now - lastInputAt);
+        lastInputAt = now;
+        if (replyClock.IsEnabled)
+            AskWhenQuiet();
+    }
+
+    /// <summary>gapMs 만에 이어 쳤을 때의 새 뜸 — 3~5초면 5초로, 5~10초면 10초로. 줄지는 않는다</summary>
+    internal static long NextWait(long wait, long gapMs) =>
+        gapMs <= ReplyWaitMs || gapMs > ReplyWaitMaxMs ? wait
+        : Math.Max(wait, gapMs <= ReplyWaitLongMs ? ReplyWaitLongMs : ReplyWaitMaxMs);
+
+    /// <summary>마지막으로 친 때부터 replyWaitMs 가 지나면 답을 부른다</summary>
+    private void AskWhenQuiet()
+    {
+        var left = replyWaitMs - (Environment.TickCount64 - lastInputAt);
+        replyClock.Stop();
+        replyClock.Interval = TimeSpan.FromMilliseconds(Math.Max(1, left));
+        replyClock.Start();
+    }
+
+    private void AskIfQuiet()
+    {
+        if (pending && !asking && TypingLong)
+        {
+            replyClock.Interval = TimeSpan.FromMilliseconds(HoldCheckMs);
+            return;
+        }
+        replyClock.Stop();
+        RetryPending();
+    }
+
+    /// <summary>보고 있는 입력칸에 한 줄을 넘겨 치는 중인지 — 그동안은 상대가 말을 안 올린다</summary>
+    private bool TypingLong => Reading && input.ViewportWidth > 0 && input.ExtentWidth > input.ViewportWidth;
+
+    /// <summary>
+    /// 내 마지막 말이 기다려 달라는 말인지 (WaitWord) — 내가 다음 말을 보낼 때까지 상대가 말을 안 올린다.
+    /// 잊고 안 돌아오면 영영 조용하지 않게, 상대가 먼저 말 걸 때(NudgeAfterMs)가 되면 풀린다
+    /// </summary>
+    private bool ToldToWait
+    {
+        get
+        {
+            var mine = lines.FindLast(l => l.Mine && !l.Hidden);
+            return mine != null && Days.NowMs() - mine.At < NudgeAfterMs && WaitWord.Is(mine.Text);
+        }
+    }
+
+    private bool Holding => TypingLong || ToldToWait;
+
+    /// <summary>
+    /// 기다려 달라는 말(asked)에 "ㅇㅇ" 처럼 짧게 대답한다. 하던 얘기에 대한 답(pending)과는 따로 놀아서 그건 그대로 밀려 있다.
+    /// 대답이 오기 전에 내가 다음 말을 보냈거나 길게 치고 있으면 안 올린다. 적어둔 대답(ChatProfile.WaitAcks) 중에 고르고,
+    /// 성격문을 고쳐 쓴 상대만 그 말투로 답하게 LLM 을 부른다. 실패해도 그냥 조용히 기다린다
+    /// </summary>
+    private async void AckWait(ChatHistory.Line asked)
+    {
+        if (!llm.IsReady)
+            return;
+        var startedIn = era;
+        string raw;
+        try
+        {
+            var pause = Task.Delay(WaitAckMinMs);
+            if (string.IsNullOrWhiteSpace(customPersona))
+            {
+                raw = WrittenAck();
+            }
+            else
+            {
+                var snapshot = Recent();
+                snapshot.Add(new LlmMessage(true, WaitAckGuide));
+                var persona = Persona();
+                raw = await Task.Run(() => llm.Chat(persona, snapshot, LlmMode.Fast));
+            }
+            await pause;
+        }
+        catch (Exception e)
+        {
+            System.Diagnostics.Debug.WriteLine("[chat] 기다림 대답 실패: " + e.Message);
+            return;
+        }
+        if (startedIn != era || TypingLong || lines.FindLast(l => l.Mine) != asked)
+            return;
+        var ack = StatusLine(HiddenMarks().Replace(raw ?? "", ""));
+        if (ack.Length is > 0 and <= WaitAckMaxChars)
+            AddLine(ack, false);
+    }
+
+    /// <summary>지난번 대답과는 다른 걸로 하나</summary>
+    private string WrittenAck()
+    {
+        var all = profile.WaitAcks(liking < 0 || affection.WaryNow(Days.NowMs()) > 0);
+        var last = lines.FindLast(l => !l.Mine)?.Text;
+        var fresh = all.Where(a => a != last && a != lastAck).ToList();
+        return lastAck = fresh[Random.Shared.Next(fresh.Count)];
+    }
+
+    private string? lastAck;
+
+    [GeneratedRegex(@"\[\[.*?\]\]", RegexOptions.Singleline)]
+    private static partial Regex HiddenMarks();
 
     private void AddImageLine()
     {
         var path = attached;
         ShowAttached(null);
         AddLine(ChatImage.Text, true, Days.NowMs(), false, path, null);
+    }
+
+    private void AddFileLine(ChatFile.Taken file)
+    {
+        ShowAttached(null);
+        AddLine(ChatFile.LineText(file.Name), true, Days.NowMs(), false, null, file.Text, file.Path);
+    }
+
+    /// <summary>건네받은 것에 든 문서의 자리. 없으면 null</summary>
+    private static string? FileIn(IDataObject? data)
+    {
+        try
+        {
+            return data != null && data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files
+                ? ChatFile.First(files) : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>건네받은 것에 그림이 들었는지. 글이 같이 든 건 안 집는다 (엑셀 칸 복사 같은 것)</summary>
@@ -1079,14 +1362,39 @@ public sealed partial class ChatPane : Grid
         FocusInput();
     }
 
+    private void ChooseFile()
+    {
+        var chooser = new Microsoft.Win32.OpenFileDialog { Title = "보낼 문서 고르기", Filter = ChatFile.Filter };
+        if (chooser.ShowDialog(Window.GetWindow(this)) == true)
+            AttachFile(chooser.FileName);
+        FocusInput();
+    }
+
+    /// <summary>문서 사본을 남기고 입력칸 위에 올려둔다. 이미 올려둔 게 있으면 갈아끼운다</summary>
+    private void AttachFile(string file)
+    {
+        try
+        {
+            var taken = ChatFile.Take(file, profile.PathOf(ChatFile.Dir));
+            DropAttached();
+            ShowAttached(null, taken);
+            NoteInput();
+        }
+        catch (ChatFile.RefusedException e)
+        {
+            Toast.Show(e.Message);
+        }
+    }
+
     /// <summary>사진을 줄여 저장하고 입력칸 위에 올려둔다. 이미 올려둔 게 있으면 새 사진으로 갈아끼운다</summary>
     private void Attach(Func<BitmapSource?> source)
     {
         try
         {
             var path = ChatImage.Save(source(), profile.PathOf(ChatImage.Dir));
-            ChatImage.Delete(attached);
+            DropAttached();
             ShowAttached(path);
+            NoteInput();
         }
         catch (Exception)
         {
@@ -1097,80 +1405,30 @@ public sealed partial class ChatPane : Grid
     private void DropAttached()
     {
         ChatImage.Delete(attached);
+        ChatImage.Delete(attachedFile?.Path);
         ShowAttached(null);
     }
 
-    private void ShowAttached(string? path)
+    private void ShowAttached(string? path, ChatFile.Taken? file = null)
     {
         attached = path;
+        attachedFile = file;
+        attachedName.Text = file == null ? "" : "📄 " + file.Name;
+        attachedView.Visibility = path != null ? Visibility.Visible : Visibility.Collapsed;
         attachedView.Source = path == null ? null : FxImages.Load(Paths.Resolve(path), (int)(AttachThumb * 2));
-        attachBar.Visibility = path != null ? Visibility.Visible : Visibility.Collapsed;
+        attachBar.Visibility = path != null || file != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static bool BreaksNow(string text)
-    {
-        var s = text.Trim();
-        return EndsWithBreak(text) && s != "\\" && s != "\\\\";
-    }
-
-    private static bool StartsWithNote(string raw)
-    {
-        var s = raw.TrimStart();
-        return s.StartsWith('\\') && !s.StartsWith("\\\\");
-    }
-
-    private static bool EndsWithBreak(string raw)
-    {
-        var count = 0;
-        for (var i = raw.Length - 1; i >= 0 && raw[i] == '\\'; i--)
-            count++;
-        return count % 2 == 1;
-    }
-
-    private static List<string> SplitMine(string raw)
-    {
-        var pieces = new List<string>();
-        var current = new StringBuilder();
-        for (var i = 0; i < raw.Length; i++)
-        {
-            var c = raw[i];
-            if (c != '\\')
-                current.Append(c);
-            else if (i + 1 < raw.Length && raw[i + 1] == '\\')
-            {
-                current.Append('\\');
-                i++;
-            }
-            else
-                AddPiece(pieces, current);
-        }
-        AddPiece(pieces, current);
-        return pieces;
-    }
-
-    private static void AddPiece(List<string> pieces, StringBuilder current)
-    {
-        var trimmed = current.ToString().Trim();
-        if (trimmed.Length > 0)
-            pieces.Add(trimmed);
-        current.Clear();
-    }
-
-    /// <summary>입력칸이 포커스를 받을 때마다 — 못 보낸 내 말이 먼저, 없으면 뜸했는지 본다</summary>
+    /// <summary>입력칸이 포커스를 받을 때마다 — 못 보낸 내 말을 다시 던진다 (먼저 말 걸기는 포커스와 상관없이 시계가 고른다)</summary>
     private void OnFocus()
     {
-        if (pending)
-        {
+        if (!replyClock.IsEnabled)
             RetryPending();
-            return;
-        }
-        // 창이 포커스를 받는 자리에선 입력칸이 창보다 먼저 불릴 때가 있다 — 한 박자 미룬다
-        Dispatcher.BeginInvoke(MaybeNudge, DispatcherPriority.Background);
     }
 
     private void RetryPending()
     {
-        if (pending && !asking)
+        if (pending && !asking && !ToldToWait)
             Ask();
     }
 
@@ -1189,10 +1447,27 @@ public sealed partial class ChatPane : Grid
                 break;
             }
         }
-        Request(Recent(), 0, false, null, target, WebPicture.Asked(Unanswered(), RecentTalk()), false);
+        Request(Recent(), 0, false, null, target, WebPicture.Asked(Unanswered(), RecentTalk()), false,
+            ChatPaper.Asked(lines, profile));
     }
 
     private const int PictureTalkLines = 16;
+
+    private const int PaperLookBack = 60;
+
+    /// <summary>원문으로 들려주는 말풍선(Recent)에서 밀려난 최근 파일 — 내가 보낸 것 · 상대가 만든 것 하나씩. 서류를 고칠 때 바탕으로 쓴다</summary>
+    private string OlderFiles()
+    {
+        var start = WindowStart();
+        var files = new List<ChatHistory.Line>();
+        foreach (var mine in new[] { true, false })
+        {
+            var i = lines.FindLastIndex(l => l.Mine == mine && l.File != null && !string.IsNullOrEmpty(l.Caption));
+            if (i >= 0 && i < start && i >= lines.Count - PaperLookBack)
+                files.Add(lines[i]);
+        }
+        return string.Join("\n\n", files.OrderBy(l => l.At).Select(l => ChatFile.Spoken(l, false)));
+    }
 
     private string RecentTalk()
     {
@@ -1202,21 +1477,24 @@ public sealed partial class ChatPane : Grid
         return sb.ToString();
     }
 
+    /// <summary>기다려 달라는 말에 짧게 대답한 줄인지 — 그 앞의 내 말은 아직 답을 못 받은 것이다</summary>
+    private bool AcksWait(int i) => i > 0 && !lines[i].Mine && lines[i - 1].Mine && WaitWord.Is(lines[i - 1].Text);
+
     private string Unanswered()
     {
         var sb = new StringBuilder();
-        for (var i = lines.Count - 1; i >= 0 && lines[i].Mine; i--)
+        for (var i = lines.Count - 1; i >= 0 && (lines[i].Mine || AcksWait(i)); i--)
         {
-            if (lines[i].Image == null)
+            if (lines[i].Mine && lines[i].Image == null && lines[i].File == null)
                 sb.Insert(0, lines[i].Text + " ");
         }
         return sb.ToString();
     }
 
-    /// <summary>아직 안 읽은 사진이 있으면 그것부터 읽히고 true. 다 읽으면 Ask 로 돌아와 답을 받는다</summary>
+    /// <summary>아직 안 읽은 사진 · PDF 가 있으면 그것부터 읽히고 true. 다 읽으면 Ask 로 돌아와 답을 받는다</summary>
     private bool DescribeFirst()
     {
-        var target = lines.FirstOrDefault(l => l.Image != null && l.Caption == null);
+        var target = lines.FirstOrDefault(l => (l.Image != null || l.File != null) && l.Caption == null);
         if (target == null || asking || !llm.IsReady)
             return false;
         var startedIn = era;
@@ -1230,12 +1508,13 @@ public sealed partial class ChatPane : Grid
         string caption;
         try
         {
-            var file = Paths.Resolve(line.Image);
-            caption = await Task.Run(() => File.Exists(file) ? llm.DescribeImage(File.ReadAllBytes(file)) : "");
+            var file = Paths.Resolve(line.File ?? line.Image);
+            caption = await Task.Run(() => !File.Exists(file) ? ""
+                : line.File != null ? llm.ReadPdf(File.ReadAllBytes(file)) : llm.DescribeImage(File.ReadAllBytes(file)));
         }
         catch (Exception e)
         {
-            System.Diagnostics.Debug.WriteLine("[chat] 사진 읽기 실패: " + e.Message);
+            System.Diagnostics.Debug.WriteLine("[chat] 사진 · 문서 읽기 실패: " + e.Message);
             if (startedIn == era)
                 SettleQueued();
             return;
@@ -1243,10 +1522,12 @@ public sealed partial class ChatPane : Grid
         if (startedIn != era)
             return;
         line.Caption = caption.Trim();
+        if (line.File != null && line.Caption.Length == 0)
+            Toast.Show("이 PDF 는 못 읽었어 (암호가 걸렸거나 깨졌을 수 있어)");
         store.Save(lines);
         asking = false;
         queued = false;
-        Ask();
+        AskWhenQuiet();
     }
 
     private void Request(List<LlmMessage> snapshot, long earlierMs, bool asNote, Action? onAnswered) =>
@@ -1254,33 +1535,52 @@ public sealed partial class ChatPane : Grid
 
     /// <summary>
     /// 상대한테 넘기고 답을 말풍선으로 올리는 자리 — 내 말에 답하는 것도, 먼저 거는 것도 여기로 모인다.
-    /// earlierMs 만큼 말풍선 시각을 앞당긴다 (Backdate). onAnswered 는 답이 실제로 왔을 때만.
-    /// asNote 면 답 전체를 비밀 쪽지 한 장으로. picture 면 이번 턴에만 사진 보내는 법을 일러준다.
+    /// earlierMs 만큼 말풍선 시각을 앞당긴다. onAnswered 는 답이 실제로 왔을 때만.
+    /// asNote 면 답 전체를 비밀 쪽지 한 장으로. picture · paper 면 이번 턴에만 사진 보내는 법 · 서류 만드는 법을 일러준다.
     /// cued 면 끝에 붙은 건 위젯이 끼워 넣은 안내라 할 일 목록을 안 찾는다.
     /// </summary>
     private async void Request(List<LlmMessage> snapshot, long earlierMs, bool asNote, Action? onAnswered,
-        ChatHistory.Line? quote, bool picture, bool cued)
+        ChatHistory.Line? quote, bool picture, bool cued, bool paper = false)
     {
-        if (asking || snapshot.Count == 0 || !llm.IsReady)
+        if (asking || snapshot.Count == 0 || !llm.IsReady || cued && ToldToWait)
             return;
 
+        // 내 말에 답하려고 뜸 들이던 중에 딴 안내가 끼어들면, 그 답은 이 말이 끝난 뒤에
+        if (cued && replyClock.IsEnabled)
+        {
+            replyClock.Stop();
+            queued = true;
+        }
         var saidAt = Days.NowMs() - earlierMs;
-        var known = cued ? Persona() : WithStatus(WithTodos(Persona(), snapshot), snapshot);
+        // 답을 받기 전에 태도부터 바꿔서, 그 말에 대한 답부터 달라지게 한다
+        uneasy = !cued && profile.IsChild && Romantic(Unanswered());
+        if (uneasy)
+            affection.GrowWary(liking, lines.FindLast(l => l.Mine)!.At);
+        var guarded = profile.IsChild && affection.WaryNow(Days.NowMs()) > 0;
+        if (guarded)
+            picture = false;
+        var known = cued ? Persona() : WithReunion(WithStatus(WithTodos(Persona(), snapshot), snapshot), AwayBefore(lines));
         var persona = WebPicture.WithGuide(WithNotes(WithNow(WithAffection(known, snapshot), saidAt), asNote), picture, profile);
+        var pendingPaper = paper ? ChatPaper.Pending(lines) : null;
+        persona = ChatPaper.WithGuide(persona, paper, profile, pendingPaper);
         var pictureDir = profile.PathOf(ChatImage.Dir);
+        var paperDir = profile.PathOf(ChatFile.Dir);
+        // 되묻고 답하는 사이 처음 부탁이 최근 말풍선에서 밀려났어도 서류를 쓸 때는 보이게
+        var olderFiles = paper ? OlderFiles() + (pendingPaper == null ? "" : "\n\n[처음 부탁한 말]\n" + pendingPaper) : "";
         var startedIn = era;
         asking = true;
         ShowWaiting();
 
         WebPicture.Reply answer;
+        ChatPaper.Reply made;
         try
         {
-            answer = await Task.Run(() =>
+            (answer, made) = await Task.Run(() =>
             {
-                var raw = llm.Chat(persona, snapshot, LlmMode.Fast, true);
+                var work = ChatPaper.Resolve(llm.Chat(persona, snapshot, LlmMode.Fast, true), paper, profile, llm, snapshot, olderFiles, paperDir);
+                var raw = work.Text;
                 var wanted = picture || WebPicture.Faked(raw);
-                lock (sentPictures)
-                    return WebPicture.Resolve(raw, wanted && !AffectionDrops(raw), pictureDir, sentPictures, profile);
+                return (WebPicture.Resolve(raw, wanted && !guarded && !AffectionDrops(raw), pictureDir, profile), work);
             });
         }
         catch (Exception e)
@@ -1291,18 +1591,36 @@ public sealed partial class ChatPane : Grid
             return;
         }
 
-        if (startedIn != era)
+        // 길게 치는 중이거나 기다려 달라고 했으면 — 상대가 먼저 거는 말은 다 칠 때까지 들고 있고, 내 말에 대한 답은 버리고 다 친 뒤에 새로 받는다
+        while (cued && startedIn == era && Holding)
+        {
+            HideWaiting();
+            await Task.Delay(HoldCheckMs);
+        }
+        var stale = !cued && Holding;
+        if (startedIn != era || stale)
         {
             if (answer.Picture != null)
                 ChatImage.Delete(answer.Picture.Path);
+            ChatImage.Delete(made.File?.Path);
+            if (startedIn == era)
+            {
+                SettleQueued();
+                pending = true;
+                AskWhenQuiet();
+            }
             return;
         }
         var at = Days.NowMs() - earlierMs;
-        var reply = TakeAffection(answer.Text, at);
+        var reply = TakeAffection(answer.Text, at, !cued);
         var marked = useNotes ? NoteIn(reply) : null;
         var bubbles = Split(marked ?? UnwrapNotes(reply));
         if (bubbles.Count == 0 && answer.Picture != null)
             bubbles.Add(answer.Picture.Caption);
+        if (bubbles.Count == 0 && made.File != null)
+            bubbles.Add(ChatPaper.Here);
+        if (made.Missed)
+            bubbles.Add(ChatPaper.Missed);
         if (answer.Missed)
             bubbles.Add(WebPicture.Missed);
         if (bubbles.Count == 0)
@@ -1321,6 +1639,7 @@ public sealed partial class ChatPane : Grid
         if (quote != null && lines.Contains(quote))
             quoteNext = quote;
         pictureNext = answer.Picture;
+        paperNext = made.File;
         Say(bubbles, 0, startedIn, earlierMs, note, at);
     }
 
@@ -1333,40 +1652,46 @@ public sealed partial class ChatPane : Grid
         queued = false;
     }
 
-    /// <summary>마지막으로 오간 말이 다섯 시간보다 오래됐으면 상대가 먼저 한마디 건넨다 (파트너만, 하루 한 번)</summary>
+    /// <summary>
+    /// 마지막으로 오간 말이 오래됐으면 상대가 먼저 한마디 건넨다 (파트너만, 하루 한 번). 시계가 1분마다 확률로 불러
+    /// 포커스와 상관없이 아무 때나 온다. 먼저 건 말이 씹힌 채면 다음 번까지 1일 · 2일 · 4일 … (최대 7일) 기다린다
+    /// </summary>
     private void MaybeNudge()
     {
-        if (!proactive || asking || lines.Count == 0 || NudgedToday())
+        if (!proactive || asking || replyClock.IsEnabled || TypingLong || lines.Count == 0 || NudgedToday())
             return;
         var last = lines[^1];
         var idle = Days.NowMs() - Math.Max(last.At, talkedAt);
-        if (idle < NudgeAfterMs)
+        if (idle < NudgeWait())
             return;
         DoNudge(last);
+    }
+
+    private long NudgeWait()
+    {
+        if (waitingAt == 0 || ignoredNudges == 0 && nudgedAt < waitingAt)
+            return NudgeAfterMs;
+        var days = 1L << Math.Min(ignoredNudges, 3);
+        return Math.Min(NudgeBackoffMaxMs, days * 24 * HourMs);
     }
 
     private void DoNudge(ChatHistory.Line last)
     {
         var now = Days.NowMs();
         var read = ReadAll();
-        var sentAt = read ? Backdate(last, now) : now;
         // 내 말로 끊긴 자리는 하던 얘기를 안 들려준다 — 맥락 없이 제 얘기를 꺼내게
         var snapshot = last.Mine ? new List<LlmMessage>() : Recent();
-        snapshot.Add(new LlmMessage(true, NudgePrompt(sentAt - last.At, last.Mine, read ? sentAt - readAt : -1)));
-        Request(snapshot, now - sentAt, useNotes, () =>
+        var seenAt = waitReadAt > 0 ? waitReadAt : readAt;
+        snapshot.Add(new LlmMessage(true, NudgePrompt(now - last.At, last.Mine, read ? now - seenAt : -1)));
+        var ignored = waitingAt > 0;
+        Request(snapshot, 0, useNotes, () =>
         {
             nudgedAt = Days.NowMs();
+            if (ignored)
+                ignoredNudges++;
+            StartWaiting();
             SavePresence();
         });
-    }
-
-    private void CallOut() => Request(new List<LlmMessage> { new(true, Fill(CallOutGuide.Trim())) }, 0, false, null);
-
-    private void Confess()
-    {
-        var snapshot = Recent();
-        snapshot.Add(new LlmMessage(true, Feeling.Trim().Replace("{호감도}", liking.ToString())));
-        Request(snapshot, 0, useNotes, null);
     }
 
     /// <summary>할 일을 끝내 칭찬할 때 (절반 · 다 끝냄 · 더 적은 것). 다른 답을 기다리는 중이면 건너뛴다</summary>
@@ -1400,20 +1725,12 @@ public sealed partial class ChatPane : Grid
         Request(snapshot, 0, useNotes, () =>
         {
             todoNaggedOn = Days.Iso(day.Value);
+            StartWaiting();
             SavePresence();
         });
     }
 
     private bool NudgedToday() => nudgedAt > 0 && Days.Local(nudgedAt).Date == DateTime.Now.Date;
-
-    /// <summary>먼저 건 말에 찍을 시각 — 내가 지난번에 들른 때와 지금 사이 아무 때나</summary>
-    private long Backdate(ChatHistory.Line last, long now)
-    {
-        var from = Math.Max(last.At, Math.Max(readAt, prevFocusAt)) + 1;
-        if (from >= now)
-            return now;
-        return Random.Shared.NextInt64(from, now);
-    }
 
     private string NudgePrompt(long idleMs, bool lastWasMine, long readAgoMs)
     {
@@ -1464,7 +1781,17 @@ public sealed partial class ChatPane : Grid
     private static string Ago(long ms)
     {
         var minutes = Math.Max(1, ms / (60 * 1000L));
-        return minutes < 60 ? minutes + "분" : (minutes / 60) + "시간";
+        if (minutes < 60)
+            return minutes + "분";
+        var hours = minutes / 60;
+        return hours < 48 ? hours + "시간" : (hours / 24) + "일";
+    }
+
+    /// <summary>답을 바라는 말인지 — 물음표로 끝나면</summary>
+    private static bool Asks(string text)
+    {
+        var trimmed = text.TrimEnd(' ', '\n', '~', '…', '.', 'ㅎ', 'ㅋ', 'ㅠ', 'ㅜ');
+        return trimmed.EndsWith('?') || trimmed.EndsWith('？');
     }
 
     /// <summary>쪼개진 답을 한 덩어리씩 차례로 올린다. 다 올리고 나서야 asking 을 내리고 접기를 돌아본다</summary>
@@ -1474,24 +1801,38 @@ public sealed partial class ChatPane : Grid
             return;
 
         HideWaiting();
+        if (Holding)
+        {
+            After(HoldCheckMs, () => Say(bubbles, index, startedIn, earlierMs, note, firstAt));
+            return;
+        }
         AddLine(bubbles[index], false, index == 0 ? firstAt : Days.NowMs() - earlierMs, note);
 
         if (index + 1 >= bubbles.Count)
         {
+            if (Asks(bubbles[index]))
+                StartWaiting(lines[^1].At);
             if (pictureNext != null)
             {
                 var picture = pictureNext;
                 pictureNext = null;
                 AddLine(ChatImage.Text, false, Days.NowMs() - earlierMs, false, picture.Path, picture.Caption);
                 lines[^1].PictureSearch = picture.Search;
+                lines[^1].PictureSource = picture.Source;
                 store.Save(lines);
+            }
+            if (paperNext != null)
+            {
+                var paper = paperNext;
+                paperNext = null;
+                AddLine(ChatFile.LineText(paper.Name), false, Days.NowMs() - earlierMs, false, null, paper.Text, paper.Path);
             }
             asking = false;
             if (queued)
             {
                 queued = false;
                 pending = true;
-                Ask();
+                AskWhenQuiet();
                 return;
             }
             MaybeFold();
@@ -1543,13 +1884,14 @@ public sealed partial class ChatPane : Grid
 
     private void AddLine(string text, bool mine, long at, bool note) => AddLine(text, mine, at, note, null, null);
 
-    /// <summary>image 가 있으면 사진 한 장을 올리는 줄. caption 이 null 이면 아직 안 읽은 사진</summary>
-    private void AddLine(string text, bool mine, long at, bool note, string? image, string? caption)
+    /// <summary>image 가 있으면 사진 한 장, file 이 있으면 문서 하나를 올리는 줄. caption 이 null 이면 아직 안 읽은 것</summary>
+    private void AddLine(string text, bool mine, long at, bool note, string? image, string? caption, string? file = null)
     {
         var line = new ChatHistory.Line(mine, text, at)
         {
             Note = note,
             Image = image,
+            File = file,
             Caption = caption,
             CutIn = mine && asking,
         };
@@ -1569,12 +1911,14 @@ public sealed partial class ChatPane : Grid
             line.ReplyText = replyTo.Text;
             CancelReply();
         }
+        if (mine)
+            StopWaiting(line);
         lines.Add(line);
         store.Save(lines);
         talkedAt = Days.NowMs();
         SavePresence();
         Append(line);
-        if (image != null || ChatSide.LinksIn(text).Count > 0)
+        if (image != null || file != null || ChatSide.LinksIn(text).Count > 0)
             side.RefreshDrawer();
         if (input.IsKeyboardFocused)
             MarkRead();
@@ -1612,6 +1956,11 @@ public sealed partial class ChatPane : Grid
     private string Persona()
     {
         var b = Fill(Prompt).TrimEnd() + "\n\n" + Fill(basePrompt.Text).Trim() + "\n";
+        if (profile.Bounds.Length > 0)
+            b += "\n" + profile.Bounds + "\n";
+        var attitude = profile.WaryAttitude(affection.WaryNow(Days.NowMs()));
+        if (attitude.Length > 0)
+            b += "\n" + attitude + "\n";
         var known = WorkingMemory.Plain(memo, Today());
         if (string.IsNullOrWhiteSpace(known))
             return b;
@@ -1738,12 +2087,41 @@ public sealed partial class ChatPane : Grid
     [GeneratedRegex(@"\[\[\s*호감도\s*[:：]?\s*([+-]?)\s*(\d{1,9})\s*(?:[|｜]([^\]]*))?\]\]")]
     private static partial Regex AffectionMark();
 
+    /// <summary>불편한 말을 들었다(+) · 사과를 받았다(-)는 표시 — [[경계:+]] (ChatProfile.LikingRule)</summary>
+    [GeneratedRegex(@"\[\[\s*경계\s*[:：]?\s*([+-])[^\]]*\]\]")]
+    private static partial Regex WaryMark();
+
+    /// <summary>대놓고 연애하자는 말 — 상대가 [[경계:+]] 를 빼먹어도 이건 위젯이 알아챈다. 에두른 말과 야한 말은 표시에 맡긴다</summary>
+    [GeneratedRegex(@"(?<![을를]\s*)사랑\s*(?:해|햐|행|헤|한다|하는데|합니다|함)|사귀자|사귈래|사귀어\s*(?:줘|주)|사겨\s*(?:줘|주)|결혼\s*(?:하자|할래|해\s*(?:줘|주))|연애\s*하자|(?:키스|뽀뽀)\s*(?:하자|할래|해\s*(?:줘|주)|하고\s*싶)|내\s*(?:여친|여자\s*친구|애인|신부)")]
+    private static partial Regex Romance();
+
+    /// <summary>사과하면서 그 말을 다시 꺼낸 건 안 친다</summary>
+    [GeneratedRegex("미안|죄송|잘못했|사과할|안\\s*할게|안\\s*그럴게")]
+    private static partial Regex Sorry();
+
+    internal static bool Romantic(string said) => Romance().IsMatch(said) && !Sorry().IsMatch(said);
+
+    /// <summary>지금 답을 받는 내 말이 대놓고 연애하자는 말인지</summary>
+    private bool uneasy;
+
+    /// <summary>불편한 말을 들었다고 표시한 답이면 적어도 이만큼은 깎는다</summary>
+    private const int WaryDrop = 5;
+
     private const int AffectionReasonMax = 40;
 
-    private string? TakeAffection(string? raw, long at)
+    /// <summary>heard 면 내 말에 답한 것 — 상대가 먼저 건 말에 달린 경계 표시는 떼기만 한다</summary>
+    private string? TakeAffection(string? raw, long at, bool heard)
     {
         if (raw == null)
             return null;
+        var wary = heard && profile.IsChild ? WaryMark().Match(raw).Groups[1].Value : "";
+        raw = WaryMark().Replace(raw, "").Trim();
+        if (heard && uneasy)
+            wary = "+"; // 단계는 물어볼 때 벌써 올렸다
+        else if (wary == "+")
+            affection.GrowWary(liking, at);
+        else if (wary == "-")
+            affection.EaseWary(liking, at);
         var delta = 0;
         var found = false;
         var reason = "";
@@ -1755,14 +2133,31 @@ public sealed partial class ChatPane : Grid
             if (m.Groups[3].Success && !string.IsNullOrWhiteSpace(m.Groups[3].Value))
                 reason = m.Groups[3].Value.Trim();
         }
+        if (wary == "+" && delta > -WaryDrop)
+        {
+            delta = -WaryDrop;
+            found = true;
+            if (reason.Length == 0)
+                reason = "그런 말은 싫은데…";
+        }
+        // 거리를 두는 동안엔 칭찬을 들어도 안 오른다. 사과했을 때만 오른다
+        if (delta > 0 && wary != "-" && profile.IsChild && affection.WaryNow(at) > 0)
+            delta = 0;
         if (!found)
             return raw;
+        // 오를 때만 상대가 적은 것보다 1 덜 올린다 (+1 은 없던 일). 내릴 땐 적은 그대로
+        if (delta > 0)
+            delta--;
         var before = liking;
         liking += delta;
-        if (liking != before)
+        if (reason.Length > AffectionReasonMax)
+            reason = reason[..AffectionReasonMax] + "…";
+        if (liking == before)
         {
-            if (reason.Length > AffectionReasonMax)
-                reason = reason[..AffectionReasonMax] + "…";
+            affection.Feel(liking, reason, at);
+        }
+        else
+        {
             affection.ChangeTo(liking, liking - before, reason, at);
             ShowLikingLabel();
             if (liking - before >= HeartStep)
@@ -1775,6 +2170,8 @@ public sealed partial class ChatPane : Grid
     {
         if (raw == null)
             return false;
+        if (WaryMark().Match(raw).Groups[1].Value == "+")
+            return true;
         var delta = 0;
         foreach (Match m in AffectionMark().Matches(raw))
             delta += (m.Groups[1].Value == "-" ? -1 : 1) * int.Parse(m.Groups[2].Value);
@@ -1805,20 +2202,93 @@ public sealed partial class ChatPane : Grid
         var output = b.TrimEnd() + "\n" + """
 
             [호감도]
-            답 맨 끝 줄에 이번 대화로 바뀐 만큼을 [[호감도:+2|속마음 한마디]] 꼴로 적어 (그대로면 [[호감도:0]]).
+            답 맨 끝 줄에 이번 대화로 바뀐 만큼을 [[호감도:+2|속마음 한마디]] 꼴로 적어 (그대로면 [[호감도:0|속마음 한마디]]).
+            속마음은 앞에 적은 걸 되풀이하지 말고 지금 이 순간 걸로 새로 적어.
             다정하면 올리고 무례하면 내려. 소소하면 1~2, 크게 감동하거나 상처받으면 망설이지 말고 크게. 상대한텐 안 보여.
 
             """;
-        var mentioned = LastTurnMentions(snapshot, "호감도", "사랑", "좋아");
-        if (!mentioned && liking >= 0)
+        if (profile.LikingRule.Length > 0)
+            output = output.TrimEnd() + "\n" + profile.LikingRule + "\n";
+        if (snapshot.Any(m => m.Mine && m.Text.Contains(LateMarkHead)))
+            output = output.TrimEnd() + "\n" + """
+                상대 말 앞의 [네 말을 … 보낸 답] 은 위젯이 붙인 표시야 (상대가 쓴 게 아니니 입 밖에 내지 마).
+                네 말을 오래 안 읽었거나 읽고도 한참 답이 없었다는 뜻이니, 네 성격대로 서운함이든 반가움이든 자연스럽게 티 내고 기억해 둬.
+
+                """;
+        var mentioned = LastTurn(snapshot).Any(t => FeelWord.Is(t, Nickname, profile.DefaultName));
+        var inner = InnerLines(affection.Inners, Days.NowMs(), Days.DayStart(0));
+        if (!mentioned && liking >= 0 && inner.Length == 0)
             return output;
-        var why = mentioned ? "좋아하는 마음 얘기가 나왔으니 이 숫자를 보고 답해." : "아직 마음이 상해 있으니 그걸 잊지 말고 답해.";
-        var mood = liking >= LoveAt ? "\n지금은 상대를 아주 많이 좋아하고 있는 거야."
-            : liking < 0 ? "\n음수라는 건 상대한테 서운하거나 화가 나 있다는 뜻이야." : "";
-        return output.TrimEnd() + "\n\n" + $"지금 상대한테 품은 호감도는 {liking} 야. {LoveAt} 이상이면 상대를 아주 많이 좋아하는 거야. {why}{mood}\n";
+        var why = mentioned && !profile.IsChild ? " 좋아하는 마음 얘기가 나왔으니 이 마음대로 답해." : liking < 0 ? " 아직 마음이 상해 있으니 그걸 잊지 말고 답해." : "";
+        output = output.TrimEnd() + "\n\n[지금 네 속마음]\n" + $"너는 {MoodOf(liking)}.{why}\n";
+        if (inner.Length > 0)
+            output += inner + "이 기분에서 이어서 답해. 상대 말에 따라 풀려도 되고 더 상해도 돼. 이 글을 그대로 읊지는 마.\n";
+        return output;
     }
 
+    /// <summary>오늘 적은 속마음들 (오래된 것부터). 오늘 게 없으면 어제 마지막 것 하나만, 그보다 오래됐으면 빈 글</summary>
+    internal static string InnerLines(IReadOnlyList<Affection.Inner> inners, long now, long today)
+    {
+        var output = new System.Text.StringBuilder();
+        foreach (var inner in inners.Where(i => i.At >= today))
+        {
+            var ago = now - inner.At;
+            output.Append("- ").Append(ago < 60 * 1000L ? "방금" : Ago(ago) + " 전").Append(": ").Append(inner.Text).Append('\n');
+        }
+        if (output.Length == 0 && inners.LastOrDefault() is { } last && last.At >= today - 24 * HourMs)
+            output.Append("- 어제: ").Append(last.Text).Append(" (하룻밤 지났으니 조금 가라앉았을 수도 있어)\n");
+        return output.ToString();
+    }
+
+    /// <summary>
+    /// 지금 마음을 말로. 숫자는 상대한테 절대 안 준다 —
+    /// 보여주면 바뀐 만큼 대신 바뀐 뒤 총점을 적어서 (-40 에서 -39) 호감도가 두 배로 뛴다.
+    /// </summary>
+    internal static string MoodOf(int liking) =>
+        liking >= LoveAt ? "상대를 아주 많이 좋아하고 있어"
+        : liking >= 100 ? "상대를 꽤 좋아하고 있어"
+        : liking >= 30 ? "상대한테 호감이 있어"
+        : liking >= 0 ? "상대랑 아직 알아가는 사이야"
+        : liking >= -100 ? "상대한테 서운하거나 화가 나 있어"
+        : "상대한테 단단히 화가 나 있어";
+
     private const int LoveAt = 300;
+
+    /// <summary>아직 답 못 받은 내 말들이 얼마 만에 온 건지 (ms) — 바로 앞 내 말과의 틈. 그사이 상대가 먼저 건 말은 안 친다</summary>
+    internal static long AwayBefore(List<ChatHistory.Line> lines)
+    {
+        var away = 0L;
+        ChatHistory.Line? later = null;
+        var answered = false;
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            var line = lines[i];
+            if (!line.Mine)
+            {
+                answered = true;
+                continue;
+            }
+            if (later != null)
+                away = Math.Max(away, later.At - line.At);
+            if (answered)
+                break;
+            later = line;
+        }
+        return away;
+    }
+
+    private static string WithReunion(string b, long awayMs)
+    {
+        if (awayMs <= ReunionMs)
+            return b;
+        return b.TrimEnd() + "\n" + $"""
+
+            [오랜만]
+            상대가 {Ago(awayMs)} 만에 다시 말을 걸었어. 어제도 얘기한 것처럼 굴지 말고, 이번 답 첫마디에서 오랜만이라는 티를 꼭 내.
+            반가움이든 서운함이든 네 성격과 지금 사이에 맞게. 그러고 나서 상대가 한 말에도 답해. 날짜 수를 딱딱하게 읊지는 마.
+
+            """;
+    }
 
     [GeneratedRegex(@"\[\[\s*(?:비밀\s*)?쪽지\s*[:：]\s*(.*?)\s*\]\]", RegexOptions.Singleline)]
     private static partial Regex NoteMark();
@@ -1871,19 +2341,12 @@ public sealed partial class ChatPane : Grid
     private static bool MentionsStatus(List<LlmMessage> snapshot) =>
         LastTurnMentions(snapshot, "상태 메시지", "상태메시지", "상태 메세지", "상태메세지", "상메");
 
-    private static bool LastTurnMentions(List<LlmMessage> snapshot, params string[] words)
-    {
-        var start = 0;
-        for (var i = snapshot.Count - 1; i >= 0; i--)
-        {
-            if (snapshot[i].Mine)
-            {
-                start = i;
-                break;
-            }
-        }
-        return snapshot.Skip(start).Any(m => m.Text != null && words.Any(m.Text.Contains));
-    }
+    private static bool LastTurnMentions(List<LlmMessage> snapshot, params string[] words) =>
+        LastTurn(snapshot).Any(text => words.Any(text.Contains));
+
+    /// <summary>상대가 마지막으로 말한 뒤에 내가 보낸 말들 — 여러 말풍선으로 나눠 보냈어도 전부</summary>
+    internal static IEnumerable<string> LastTurn(List<LlmMessage> snapshot) =>
+        snapshot.Skip(snapshot.FindLastIndex(m => !m.Mine) + 1).Where(m => m.Text != null).Select(m => m.Text);
 
     /// <summary>원문 그대로 들려줄 몫 — 최근 말풍선 WindowLines 개. 끼어든 말은 상대가 하던 말을 다 마친 뒤로 물린다</summary>
     private List<LlmMessage> Recent()
@@ -1913,7 +2376,7 @@ public sealed partial class ChatPane : Grid
         for (var i = 0; i < order.Count; i++)
         {
             var line = order[i];
-            var text = line.Note ? "[[쪽지:" + line.Text + "]]" : ChatImage.Spoken(line);
+            var text = LateMark(line) + (line.Note ? "[[쪽지:" + line.Text + "]]" : ChatImage.Spoken(line));
             if (line.Mine && line.ReplyText != null)
                 text = ReplyPrefix(line, start, i >= fresh) + text;
             output.Add(new LlmMessage(line.Mine, text));
@@ -1982,7 +2445,7 @@ public sealed partial class ChatPane : Grid
         string raw;
         try
         {
-            raw = await Task.Run(() => llm.Chat(FoldPersona, new[] { new LlmMessage(true, message) }, LlmMode.Fast));
+            raw = await Task.Run(() => llm.Chat(FoldPersona.TrimEnd() + "\n" + profile.FoldRule, new[] { new LlmMessage(true, message) }, LlmMode.Fast));
         }
         catch (Exception)
         {
@@ -2015,7 +2478,7 @@ public sealed partial class ChatPane : Grid
         sb.Append(string.IsNullOrWhiteSpace(memo) ? "(아직 없음)" : memo);
         sb.Append("\n\n[새로 오간 말]\n");
         foreach (var line in pile)
-            sb.Append((line.Mine ? "상대" : name) + (line.Note ? "(비밀 쪽지): " : ": ")).Append(ChatImage.Spoken(line)).Append('\n');
+            sb.Append((line.Mine ? "상대" : name) + (line.Note ? "(비밀 쪽지): " : ": ")).Append(LateMark(line)).Append(ChatImage.Spoken(line, true)).Append('\n');
         return sb.ToString();
     }
 
@@ -2254,6 +2717,8 @@ public sealed partial class ChatPane : Grid
         FrameworkElement label;
         if (line.Image != null && ChatImage.Bubble(line) is { } picture)
             label = picture;
+        else if (line.File != null)
+            label = ChatFile.Bubble(line, theirsIndex);
         else if (line.Note)
             label = SecretNote.Bubble(line, Nickname, noteSingleClick, () =>
             {
@@ -2290,6 +2755,8 @@ public sealed partial class ChatPane : Grid
         };
         void PickReaction(FrameworkElement beside) => EmojiPicker.Quickly(label, beside, line.Reaction, emoji => React(line, emoji, chip));
         react.Click += () => PickReaction(react);
+        if (!mine)
+            chip.Cursor = Cursors.Hand;
         chip.MouseLeftButtonUp += (_, e) =>
         {
             if (mine)
@@ -2480,8 +2947,10 @@ public sealed partial class ChatPane : Grid
         menu.Items.Add(copy);
         menu.Items.Add(reply);
         if (hasFile)
-            menu.Items.Add(ChatImage.OriginalItem(line.Image!));
-        if (line.Mine && !line.Note && line.Image == null)
+            menu.Items.Add(ChatImage.OriginalItem(line.Image!, line.PictureSource));
+        if (line.File != null)
+            menu.Items.Add(new FxMenuItem("파일 열기", () => ChatFile.Open(line.File)));
+        if (line.Mine && !line.Note && line.Image == null && line.File == null)
             menu.Items.Add(edit);
         if (!line.Mine && line.Image != null)
             menu.Items.Add(refetch);
@@ -2499,44 +2968,42 @@ public sealed partial class ChatPane : Grid
         refetching = true;
         var dir = profile.PathOf(ChatImage.Dir);
         var startedIn = era;
-        string? path;
+        WebPicture.Fetched? got;
         try
         {
-            path = await Task.Run(() =>
-            {
-                lock (sentPictures)
-                    return WebPicture.Refetch(line.PictureSearch, profile, dir, sentPictures);
-            });
+            got = await Task.Run(() => WebPicture.Refetch(line.PictureSearch, profile, dir));
         }
         catch (Exception)
         {
-            path = null;
+            got = null;
         }
         refetching = false;
-        if (path == null)
+        if (got == null)
         {
             Toast.Show("다른 사진을 못 찾았어");
             return;
         }
         if (startedIn != era || !lines.Contains(line))
         {
-            ChatImage.Delete(path);
+            ChatImage.Delete(got.Path);
             return;
         }
         var old = line.Image;
-        line.Image = path;
+        line.Image = got.Path;
+        line.PictureSource = got.Source;
         store.Save(lines);
         ChatImage.Delete(old);
         Render();
+        side.RefreshDrawer();
     }
 
     private void StartEdit(ChatHistory.Line line)
     {
         replyTo = null;
         editing = line;
+        SetNoteNext(false);
         replyLabel.Text = "✎ 수정: " + Preview(line.Text, false);
         ShowReplyBar(true);
-        lastText = line.Text;
         input.Text = line.Text;
         input.End();
         input.Focus();
@@ -2659,7 +3126,7 @@ public sealed partial class ChatPane : Grid
         if (editing != null)
         {
             editing = null;
-            ClearInput();
+            input.Clear();
         }
         ShowReplyBar(false);
     }

@@ -29,6 +29,8 @@ public sealed class Settings
     public const string HotkeyWidget = "widget";
     public const string HotkeyAurora = "aurora";
 
+    public const string ReasonsNow = "now";
+
     /// <summary>Java 판 ChatPane.DEFAULT_TYPING_MS_PER_BYTE</summary>
     public const int DefaultTypingMsPerByte = 50;
 
@@ -56,21 +58,29 @@ public sealed class Settings
     [JsonPropertyName("hotkeyOpens")] public string HotkeyOpens { get; set; } = HotkeyWidget;
     [JsonPropertyName("auroraTodos")] public bool AuroraTodos { get; set; } = true;
     [JsonPropertyName("escExitsFullScreen")] public bool EscExitsFullScreen { get; set; } = true;
-    [JsonPropertyName("widgetTheme")] public string? WidgetTheme { get; set; } = ChatProfile.Default.Id;
-    [JsonPropertyName("partnerSince")] public long PartnerSince { get; set; }
-    [JsonPropertyName("exPartner")] public string? ExPartner { get; set; }
-    [JsonPropertyName("exPartnerSince")] public long ExPartnerSince { get; set; }
-    [JsonPropertyName("brokeAt")] public long BrokeAt { get; set; }
+    [JsonPropertyName("widgetTheme")] public string? WidgetTheme { get; set; } = ChatProfile.Default.Theme.Id;
     [JsonPropertyName("chatPartner")] public string? ChatPartner { get; set; }
     [JsonPropertyName("displayCharacter")] public string? DisplayCharacter { get; set; }
     [JsonPropertyName("showLiking")] public bool ShowLiking { get; set; } = true;
     [JsonPropertyName("likingEmojis")] public List<string>? LikingEmojis { get; set; }
+    /// <summary>호감도가 오르내린 이유를 언제 보여줄지 — ReasonsNow 면 누구든 바로, 그 밖(null)이면 파트너 것만 바로</summary>
+    [JsonPropertyName("likingReasons")] public string? LikingReasons { get; set; }
     [JsonPropertyName("secretNotes")] public bool SecretNotes { get; set; } = true;
     [JsonPropertyName("noteSingleClick")] public bool NoteSingleClick { get; set; }
     [JsonPropertyName("typingDelay")] public bool TypingDelay { get; set; } = true;
     [JsonPropertyName("typingMsPerByte")] public int TypingMsPerByte { get; set; } = DefaultTypingMsPerByte;
-    /// <summary>파트너 — 먼저 말을 걸고 할 일에 반응하는 단 한 명. null 이면 아직 없다</summary>
-    [JsonPropertyName("partner")] public string? Partner { get; set; }
+    /// <summary>작품(ChatSeries.Id)마다 따로 두는 파트너 기록</summary>
+    [JsonPropertyName("bonds")] public Dictionary<string, Bond>? Bonds { get; set; }
+
+    /// <summary>한 작품의 파트너 — 먼저 말을 걸고 할 일에 반응하는 한 명. Partner 가 null 이면 아직 없다</summary>
+    public sealed class Bond
+    {
+        [JsonPropertyName("partner")] public string? Partner { get; set; }
+        [JsonPropertyName("partnerSince")] public long PartnerSince { get; set; }
+        [JsonPropertyName("exPartner")] public string? ExPartner { get; set; }
+        [JsonPropertyName("exPartnerSince")] public long ExPartnerSince { get; set; }
+        [JsonPropertyName("brokeAt")] public long BrokeAt { get; set; }
+    }
 
     /// <summary>이 판이 모르는 칸 — 그대로 들고 있다가 되쓴다</summary>
     [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
@@ -83,7 +93,7 @@ public sealed class Settings
     public static Settings Load()
     {
         if (!File.Exists(FilePath))
-            return new Settings { WidgetTheme = ChatProfile.Default.Id };
+            return new Settings { WidgetTheme = ChatProfile.Default.Theme.Id };
         var s = JsonFiles.Read<Settings>(FilePath);
         if (s == null)
             return new Settings();
@@ -117,13 +127,31 @@ public sealed class Settings
             s.TodoFollowTheme = true;
             s.TodoPalette = null;
         }
-        // 파트너를 따로 고르기 전엔 테마가 상대를 정했다 — 그때 말 걸던 상대를 파트너로 이어받는다
-        if (!partnerKnown)
-            s.Partner = ChatProfile.ForTheme(Theme.Of(s.WidgetTheme), legacyPastel).Id;
-        else if (ChatProfile.Of(s.Partner) == null)
-            s.Partner = null;
+        s.TakeLegacy("chatSeries"); // 작품을 고르던 칸 — 이제 안 쓴다
+        // 파트너가 작품을 안 가리고 한 명이던 때의 칸들 — 그 상대의 작품으로 옮긴다
+        var old = new Bond
+        {
+            Partner = Text(s.TakeLegacy("partner")),
+            PartnerSince = Number(s.TakeLegacy("partnerSince")),
+            ExPartner = Text(s.TakeLegacy("exPartner")),
+            ExPartnerSince = Number(s.TakeLegacy("exPartnerSince")),
+            BrokeAt = Number(s.TakeLegacy("brokeAt")),
+        };
+        if (s.Bonds == null)
+        {
+            s.Bonds = new();
+            // 파트너를 따로 고르기 전엔 테마가 상대를 정했다 — 그때 말 걸던 상대를 파트너로 이어받는다
+            if (!partnerKnown)
+                old.Partner = ChatProfile.ForTheme(Theme.Of(s.WidgetTheme), legacyPastel).Id;
+            if ((ChatProfile.Of(old.Partner) ?? ChatProfile.Of(old.ExPartner)) is { } who)
+                s.Bonds[who.Series.Id] = old;
+        }
         return s;
     }
+
+    private static string? Text(JsonElement? e) => e is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
+
+    private static long Number(JsonElement? e) => e is { ValueKind: JsonValueKind.Number } v && v.TryGetInt64(out var n) ? n : 0;
 
     /// <summary>System.Text.Json 은 null 인 partner 칸도 "있었다" 로 쳐야 해서 원문을 한 번 더 본다</summary>
     private static bool RawHasPartner()
@@ -159,7 +187,7 @@ public sealed class Settings
     public static void SaveChatPartner(string? id)
     {
         var s = Load();
-        s.ChatPartner = id == null || id == s.Partner ? null : id;
+        s.ChatPartner = id == null || id == s.MainPartner?.Id ? null : id;
         s.Save();
     }
 
@@ -182,14 +210,25 @@ public sealed class Settings
     /// <summary>할 일에 실제로 칠할 색 — 테마를 따르면 위젯 색 테마의 묶음, 아니면 고른 색 (null 이면 기본)</summary>
     [JsonIgnore] public IReadOnlyList<string>? TodoColors => TodoFollowTheme ? Theme.Of(WidgetTheme).TodoPalette : TodoPalette;
 
-    /// <summary>파트너 — 아직 없으면 null</summary>
-    [JsonIgnore] public ChatProfile? MainPartner => ChatProfile.Of(Partner);
+    /// <summary>지금 보여주는 작품의 파트너 — 아직 없으면 null</summary>
+    [JsonIgnore] public ChatProfile? MainPartner => PartnerOf(Series);
 
-    /// <summary>지금 수다 화면에서 얘기하는 상대 — 목록에서 딴 상대를 골랐으면 그 상대, 아니면 파트너 (없으면 기본 상대)</summary>
-    [JsonIgnore] public ChatProfile TalkingTo => ChatProfile.Of(ChatPartner) ?? MainPartner ?? ChatProfile.Default;
+    /// <summary>그 작품의 파트너 — 아직 없으면 null</summary>
+    public ChatProfile? PartnerOf(ChatSeries series) => ChatProfile.Of(BondOf(series).Partner) is { } p && p.Series == series ? p : null;
+
+    /// <summary>그 작품의 파트너 기록. 없으면 빈 것</summary>
+    public Bond BondOf(ChatSeries series) => Bonds?.GetValueOrDefault(series.Id) ?? new Bond();
+
+    /// <summary>위젯에 보여주는 작품 — 블아로 정해져 있다</summary>
+    [JsonIgnore] public ChatSeries Series => ChatSeries.BlueArchive;
+
+    private ChatProfile? InSeries(ChatProfile? p) => p?.Series == Series ? p : null;
+
+    /// <summary>지금 수다 화면에서 얘기하는 상대 — 목록에서 딴 상대를 골랐으면 그 상대, 아니면 파트너 (없으면 기본 상대). 보여주는 작품 안에서만</summary>
+    [JsonIgnore] public ChatProfile TalkingTo => InSeries(ChatProfile.Of(ChatPartner)) ?? MainPartner ?? Series.Default;
 
     /// <summary>수다 화면 밖에 서는 캐릭터 — 파트너가 있으면 파트너, 없으면 설정에서 고른 캐릭터 (없으면 기본 상대)</summary>
-    [JsonIgnore] public ChatProfile Displayed => MainPartner ?? ChatProfile.Of(DisplayCharacter) ?? ChatProfile.Default;
+    [JsonIgnore] public ChatProfile Displayed => MainPartner ?? InSeries(ChatProfile.Of(DisplayCharacter)) ?? Series.Default;
 
     /// <summary>그림으로 세울 상대 — 수다 화면에선 지금 얘기하는 상대, 밖에선 Displayed</summary>
     public ChatProfile Shown(bool inChat) => inChat ? TalkingTo : Displayed;

@@ -150,6 +150,11 @@ public static class ChatArchiveDialog
         if (line.Image != null && ChatImage.Bubble(line) is { } picture)
         {
             label = picture;
+            ChatImage.OfferOriginal(picture, line.Image, line.PictureSource);
+        }
+        else if (line.File != null)
+        {
+            label = ChatFile.Bubble(line, theirsIndex);
         }
         else if (line.Note)
         {

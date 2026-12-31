@@ -42,6 +42,9 @@ public static class EmojiPicker
 
     private const double Cell = 22;
 
+    /// <summary>그림자가 번질 자리 — 안 비워두면 팝업 창 끝에서 네모나게 잘린다</summary>
+    private const double ShadowRoom = 18;
+
     /// <summary>판의 "많이 쓴" 분류를 채울 곳을 건다</summary>
     public static void SetUsed(Func<List<string>> source) => used = source;
 
@@ -95,6 +98,7 @@ public static class EmojiPicker
 
         var root = Css.Add(new FxVBox(6, tabRow, scroll), "emoji-picker");
         root.Width = 8 * (Cell + 12) + 24;
+        root.Margin = new Thickness(ShadowRoom);
         popup = new FxPopup(root);
         ShowAbove(popup, anchor);
         return popup;
@@ -117,6 +121,7 @@ public static class EmojiPicker
             Show(anchor, true, onPick);
         });
         Css.Add(row, "emoji-picker");
+        row.Margin = new Thickness(ShadowRoom);
         popup = new FxPopup(row);
         var at = ScreenRect(beside);
         popup.Show(anchor, at.Right + 4, at.Top);

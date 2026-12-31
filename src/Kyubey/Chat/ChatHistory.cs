@@ -32,12 +32,20 @@ public sealed class ChatHistory
         [JsonPropertyName("edited")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Edited { get; set; }
         /// <summary>상대가 아직 말하는 중에 끼어든 내 말인지</summary>
         [JsonPropertyName("cutIn")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool CutIn { get; set; }
+        /// <summary>내 답이면 — 상대 말을 이만큼(ms) 안 읽고 있다가 보냈다. 0 이면 길지 않았음</summary>
+        [JsonPropertyName("unreadMs")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long UnreadMs { get; set; }
+        /// <summary>내 답이면 — 상대 말을 읽고도 이만큼(ms) 답을 안 하다가 보냈다. 0 이면 길지 않았음</summary>
+        [JsonPropertyName("ignoredMs")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long IgnoredMs { get; set; }
         /// <summary>사진을 보낸 줄이면 그 파일 자리</summary>
         [JsonPropertyName("image")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public string? Image { get; set; }
-        /// <summary>사진을 읽은 설명. null 이면 아직 안 읽음, 빈 글이면 읽었는데 설명을 못 얻음</summary>
+        /// <summary>문서를 보낸 줄이면 그 파일 자리 (ChatFile). 읽은 글은 사진처럼 Caption 에</summary>
+        [JsonPropertyName("file")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? File { get; set; }
+        /// <summary>사진 · 문서를 읽은 글. null 이면 아직 안 읽음, 빈 글이면 읽었는데 설명을 못 얻음</summary>
         [JsonPropertyName("caption")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Caption { get; set; }
         /// <summary>상대가 웹에서 찾아 보낸 사진이면 찾을 때 쓴 조건</summary>
         [JsonPropertyName("pictureSearch")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? PictureSearch { get; set; }
+        /// <summary>그 사진이 원래 올라온 웹 페이지. 이걸 적기 전에 받은 사진이면 null</summary>
+        [JsonPropertyName("pictureSource")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? PictureSource { get; set; }
 
         public Line() { }
 

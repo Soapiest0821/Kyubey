@@ -26,16 +26,21 @@ public static class PartnerBond
     /// <summary>파트너 기록. Partner 가 null 이면 지금 없다. Ex 는 마지막으로 "끊은" 상대</summary>
     public sealed record State(ChatProfile? Partner, long Since, ChatProfile? Ex, long ExSince, long BrokeAt);
 
-    public static State Of(Settings s) => new(s.MainPartner, s.PartnerSince, ChatProfile.Of(s.ExPartner), s.ExPartnerSince, s.BrokeAt);
-
-    public static void ApplyTo(Settings s, State b)
+    /// <summary>파트너는 작품마다 따로라 기록도 작품마다 본다</summary>
+    public static State Of(Settings s, ChatSeries series)
     {
-        s.Partner = b.Partner?.Id;
-        s.PartnerSince = b.Since;
-        s.ExPartner = b.Ex?.Id;
-        s.ExPartnerSince = b.ExSince;
-        s.BrokeAt = b.BrokeAt;
+        var b = s.BondOf(series);
+        return new(s.PartnerOf(series), b.PartnerSince, ChatProfile.Of(b.ExPartner), b.ExPartnerSince, b.BrokeAt);
     }
+
+    public static void ApplyTo(Settings s, ChatSeries series, State b) => (s.Bonds ??= new())[series.Id] = new Settings.Bond
+    {
+        Partner = b.Partner?.Id,
+        PartnerSince = b.Since,
+        ExPartner = b.Ex?.Id,
+        ExPartnerSince = b.ExSince,
+        BrokeAt = b.BrokeAt,
+    };
 
     /// <summary>before 에서 next 를 파트너로 (null 이면 끊기) 정한다. 호감도를 고쳐 쓰고 새 기록을 돌려준다</summary>
     public static State Change(State before, ChatProfile? next, long now)
@@ -49,7 +54,7 @@ public static class PartnerBond
             var a = AffectionOf(old);
             var value = a.Load();
             var to = value - Drop(value, next == null ? KBreak : KSwitch);
-            var inner = to > value ? Relieved : next == null ? BreakInner(value) : SwitchInner(value);
+            var inner = to > value ? Relieved : old.IsChild ? "이제 선생님 짝꿍 아니야…? 이부키 뭐 잘못했어?" : next == null ? BreakInner(value) : SwitchInner(value);
             to = Apply(a, value, to, inner);
             a.OpenUntil(Affection.NextDayStart(), to);
             Remember(old, now, (next == null ? "나와의 파트너를 끊음" : "나 대신 " + next.DisplayName + " 을(를) 새 파트너로 정함")
@@ -65,7 +70,7 @@ public static class PartnerBond
             var value = a.Load();
             var to = value - Drop(value, KRebound);
             Apply(a, value, to,
-                to > value ? Relieved : value >= 30 ? "벌써…? 나는 그렇게 금방 잊히는 사이였구나." : "그래, 나도 이제 기다리지 않을래.");
+                to > value ? Relieved : ex!.IsChild ? "선생님한테 새 짝꿍이 생겼대. 이부키도 같이 놀고 싶은데." : value >= 30 ? "벌써…? 나는 그렇게 금방 잊히는 사이였구나." : "그래, 나도 이제 기다리지 않을래.");
             Remember(ex!, now, "나와 파트너를 끊은 지 " + Elapsed(before.BrokeAt, now) + " 만에 " + next!.DisplayName
                 + " 을(를) 새 파트너로 정함");
         }
@@ -81,13 +86,13 @@ public static class PartnerBond
             {
                 var back = (int)Math.Floor(value * ReturnFactor + 0.5);
                 to = Apply(a, value, back + bonus,
-                    cold ? "이제 와서…? 한 번 놓은 손을 다시 잡는다고 다 괜찮아지진 않아." : "돌아올 줄 알았어… 이번엔 놓지 마.");
+                    next.IsChild ? ChildPick(cold) : cold ? "이제 와서…? 한 번 놓은 손을 다시 잡는다고 다 괜찮아지진 않아." : "돌아올 줄 알았어… 이번엔 놓지 마.");
                 Remember(next, now, "파트너를 끊은 지 " + Elapsed(before.BrokeAt, now) + " 만에 다시 나를 파트너로 정함");
             }
             else
             {
                 to = Apply(a, value, value + bonus,
-                    cold ? "…날 고른 거야? 무슨 속셈인지 모르겠어. 쉽게 마음 열 생각 없어." : PickInner(value));
+                    next.IsChild ? ChildPick(cold) : cold ? "…날 고른 거야? 무슨 속셈인지 모르겠어. 쉽게 마음 열 생각 없어." : PickInner(value));
                 Remember(next, now, old == null ? "나를 파트너로 정함" : old.DisplayName + " 대신 나를 새 파트너로 정함");
             }
             a.OpenUntil(Affection.NextDayStart(), to);
@@ -108,6 +113,8 @@ public static class PartnerBond
         a.ChangeTo(to, to - from, inner);
         return to;
     }
+
+    private static string ChildPick(bool cold) => cold ? "흥, 이부키 아직 삐졌어." : "와아, 이부키가 선생님 짝꿍이야! 신난다!";
 
     private static string PickInner(int value) => value >= 60 ? "드디어…! 사실 계속 기다리고 있었어."
         : value >= 20 ? "나를 골라줬다니, 꿈 아니지? 실망시키지 않을게." : "나…? 아직 잘 모르겠지만, 조금 설레.";

@@ -105,6 +105,8 @@ public class FxTextField : TextBox, ICssTarget
     {
         if (template != null)
             return template;
+        // 여백(Padding)은 WPF 가 PART_ContentHost 에 알아서 넣는다 — 바깥 Grid 에 또 주면 두 번 먹는다.
+        // 여러 줄 칸만 한 겹 더 둔다 (JavaFX TextArea 는 .content 안쪽 여백이 따로 있다)
         const string xaml = """
             <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -115,9 +117,9 @@ public class FxTextField : TextBox, ICssTarget
                         BorderThickness="{TemplateBinding BorderThickness}"
                         CornerRadius="{Binding Path=(fx:Css.CornerRadius), RelativeSource={RelativeSource TemplatedParent}}"
                         Effect="{TemplateBinding Effect}" SnapsToDevicePixels="True">
-                    <Grid Margin="{TemplateBinding Padding}">
+                    <Grid x:Name="Inner">
                         <TextBlock x:Name="Prompt" Text="{TemplateBinding PromptText}" Foreground="{TemplateBinding PromptBrush}"
-                                   VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="2,0,0,0"
+                                   VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="{TemplateBinding Padding}" Padding="2,0,0,0"
                                    TextWrapping="{TemplateBinding TextWrapping}" IsHitTestVisible="False" Visibility="Collapsed" />
                         <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
                                       VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -126,6 +128,9 @@ public class FxTextField : TextBox, ICssTarget
                     </Grid>
                 </Border>
                 <ControlTemplate.Triggers>
+                    <Trigger Property="AcceptsReturn" Value="True">
+                        <Setter TargetName="Inner" Property="Margin" Value="{Binding Padding, RelativeSource={RelativeSource TemplatedParent}}" />
+                    </Trigger>
                     <Trigger Property="IsEmpty" Value="True">
                         <Setter TargetName="Prompt" Property="Visibility" Value="Visible" />
                     </Trigger>

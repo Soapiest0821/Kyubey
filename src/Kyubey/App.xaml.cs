@@ -86,15 +86,34 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    /// <summary>엎어진 걸 Home\crash.log 에 쌓는다</summary>
+    private static readonly Dictionary<string, (long At, int Skipped)> logged = new();
+    private const long SameCrashGapMs = 60_000;
+
+    /// <summary>엎어진 걸 Home\crash.log 에 쌓는다. 그리다 난 예외는 초당 수십 번씩 되풀이되니, 같은 건 1분에 한 번만 적고 건너뛴 수를 남긴다</summary>
     private static void LogCrash(Exception? e)
     {
         if (e == null)
             return;
+        var skipped = 0;
+        lock (logged)
+        {
+            var key = e.GetType().FullName + "|" + e.Message;
+            var now = Environment.TickCount64;
+            if (logged.TryGetValue(key, out var last))
+            {
+                if (now - last.At < SameCrashGapMs)
+                {
+                    logged[key] = (last.At, last.Skipped + 1);
+                    return;
+                }
+                skipped = last.Skipped;
+            }
+            logged[key] = (now, 0);
+        }
         try
         {
             var log = System.IO.Path.Combine(Core.Paths.Home, "crash.log");
-            System.IO.File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {e}" + Environment.NewLine + Environment.NewLine);
+            System.IO.File.AppendAllText(log, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {(skipped > 0 ? $"(같은 예외 {skipped}번 건너뜀) " : "")}{e}" + Environment.NewLine + Environment.NewLine);
         }
         catch (Exception)
         {

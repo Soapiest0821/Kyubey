@@ -200,7 +200,7 @@ internal static class GoalNoteDialog
 
         var area = new FxTextArea(note ?? "", "dialog-textfield", "prompt-area")
         {
-            PromptText = generate == null ? "아직 메모가 없어. 눌러서 적어줘" : "아직 메모가 없어. 쪼개면 마도카가 한 말이 여기 적혀",
+            PromptText = generate == null ? "아직 메모가 없어. 눌러서 적어줘" : "아직 메모가 없어. 쪼개면 파트너가 한 말이 여기 적혀",
             IsReadOnly = true,
             PrefRowCount = 6,
             Width = 376,

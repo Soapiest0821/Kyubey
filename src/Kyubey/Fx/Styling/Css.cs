@@ -404,6 +404,15 @@ public static class Css
                 break;
         }
 
+        // JavaFX 단추 · 입력칸 · 콤보 · 목록의 기본 테두리는 겹쳐 칠한 바탕이라, 바탕색을 정하면 같이 사라진다 (테두리를 따로 안 줬으면)
+        if (style.Has("-fx-background-color") && !style.Has("-fx-border-color") && !style.Has("-fx-border-width"))
+        {
+            if (e is FxButton || Has(e, "combo-box"))
+                wanted[Border.BorderThicknessProperty] = new Thickness(0);
+            else if (e is TextBox or ListBox)
+                wanted[Control.BorderThicknessProperty] = new Thickness(0);
+        }
+
         // 글자색 — 글자를 품은 것 밑으로 물려준다 (단추 · 이름표 안쪽 글자가 받게)
         if (e is not Control and not Shape)
         {

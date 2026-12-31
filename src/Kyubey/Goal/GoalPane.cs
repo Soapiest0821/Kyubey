@@ -32,10 +32,10 @@ public sealed class GoalPane : FxHBox
     private const double FloatListRows = 1.5;
     private const double FloatRowGuess = 26;
 
-    /// <summary>파트너한테 입히는 말투와 할 일. 답은 JSON 하나로 받는다. {이름} 은 지금 파트너 이름</summary>
+    /// <summary>파트너한테 입히는 말투와 할 일. 답은 JSON 하나로 받는다. {이름} · {작품} · {말투} 는 지금 파트너 것으로 채운다</summary>
     public const string SystemPrompt = """
-        너는 "마법소녀 마도카 마기카"의 '{이름}'야. 지금은 사용자랑 큰 목표를 작은 단계로 쪼개서
-        실제로 해낼 수 있게 돕는 중이야. 다정하고 밝게, 반말로.
+        너는 "{작품}"의 '{이름}'야. 지금은 사용자랑 큰 목표를 작은 단계로 쪼개서
+        실제로 해낼 수 있게 돕는 중이야. {말투}.
 
         사용자 말과 함께 [지금 트리] 와 [고른 칸] 을 줄게. 대화 기록은 안 줘 — 트리가 곧 지금까지의 맥락이야.
         트리는 한 줄에 칸 하나, 들여쓰기가 깊이, 앞의 [n3] 같은 게 칸 id 야.
@@ -70,8 +70,8 @@ public sealed class GoalPane : FxHBox
 
     /// <summary>칸 메모 자동 생성</summary>
     public const string NoteSystem = """
-        너는 "마법소녀 마도카 마기카"의 '{이름}'야. 사용자가 큰 목표를 작은 단계로 쪼갠 마인드맵에서
-        칸 하나에 붙일 메모를 써 줘. 다정하고 밝게, 반말로.
+        너는 "{작품}"의 '{이름}'야. 사용자가 큰 목표를 작은 단계로 쪼갠 마인드맵에서
+        칸 하나에 붙일 메모를 써 줘. {말투}.
 
         [지금 트리] 와 [메모 칸] 을 줄게. 트리는 한 줄에 칸 하나, 들여쓰기가 깊이야.
         메모에는 그 칸이 전체 목표에서 무슨 뜻인지, 어떻게 손대면 좋을지를 두세 문장으로 적어.
@@ -81,8 +81,8 @@ public sealed class GoalPane : FxHBox
 
     /// <summary>말단 칸을 파트너한테 물을 때</summary>
     public const string LeafSystem = """
-        너는 "마법소녀 마도카 마기카"의 '{이름}'야. 사용자가 큰 목표를 작은 단계로 쪼갠 마인드맵에서
-        더 쪼개지 않고 바로 손댈 맨 끝 칸 하나를 물어봤어. 다정하고 밝게, 반말로.
+        너는 "{작품}"의 '{이름}'야. 사용자가 큰 목표를 작은 단계로 쪼갠 마인드맵에서
+        더 쪼개지 않고 바로 손댈 맨 끝 칸 하나를 물어봤어. {말투}.
 
         [지금 트리] 와 [물어본 칸] 을 줄게. 트리는 한 줄에 칸 하나, 들여쓰기가 깊이야.
         그 칸이 뭔지 (칸 이름이 줄임말이면 풀어서), 전체 목표에서 왜 필요한지, 오늘 어떻게 첫 손을 대면 좋을지
@@ -530,9 +530,48 @@ public sealed class GoalPane : FxHBox
         }
         else if (text.Length == 0)
             Split(Selected);
-        else
+        else if (!Obey(text))
             Send(text);
     }
+
+    /// <summary>뜻이 뻔한 명령(GoalCommand)이면 파트너한테 안 묻고 바로 한다. 아니면 false</summary>
+    private bool Obey(string text)
+    {
+        if (asking || current is not { UsesLlm: true } goal)
+            return false;
+        var command = GoalCommand.Parse(text, Nodes(goal.Root).Select(n => (n.Id, n.Title)));
+        var node = command == null ? null : command.NodeId == null ? Selected : goal.Find(command.NodeId);
+        // 맨 위 칸은 이름만 바꾼다 — 통째로 끝내거나 지우는 건 파트너가 말뜻을 보고
+        if (node == null || node == goal.Root && command!.What != GoalCommand.Act.Rename)
+            return false;
+        switch (command!.What)
+        {
+            case GoalCommand.Act.Done:
+            case GoalCommand.Act.Undone:
+                var done = command.What == GoalCommand.Act.Done;
+                var already = node.Done == done;
+                if (!already)
+                    ToggleDone(node);
+                ShowStatus("「" + node.Title + "」 칸은 " + (already ? done ? "벌써 끝냈어!" : "아직 안 끝낸 칸이야" : done ? "끝낸 걸로 해뒀어!" : "안 끝낸 걸로 돌려놨어!"), false);
+                break;
+            case GoalCommand.Act.Remove:
+                Remove(node);
+                if (goal.Find(node.Id) != null)
+                    return true; // 안 지우기로 했으면 친 말은 남겨둔다
+                ShowStatus("「" + node.Title + "」 칸을 지웠어!", false);
+                break;
+            case GoalCommand.Act.Rename:
+                var before = node.Title;
+                if (!RenameTo(node, command.Title!))
+                    return true;
+                ShowStatus("「" + before + "」 → 「" + node.Title + "」 이름 바꿔뒀어!", false);
+                break;
+        }
+        input.Clear();
+        return true;
+    }
+
+    private static IEnumerable<GoalStore.Node> Nodes(GoalStore.Node node) => node.Children.SelectMany(Nodes).Prepend(node);
 
     private void MapKey(object sender, KeyEventArgs e)
     {
@@ -916,7 +955,7 @@ public sealed class GoalPane : FxHBox
         }
         if (node == current.Root)
         {
-            var choice = Notice.Ask(Owner, "「" + node.Title + "」 목표를 통째로 지울게.\n쪼갠 칸이랑 마도카랑 나눈 말도 같이 사라져.", "지우기", "취소");
+            var choice = Notice.Ask(Owner, "「" + node.Title + "」 목표를 통째로 지울게.\n쪼갠 칸이랑 " + PartnerWith() + " 나눈 말도 같이 사라져.", "지우기", "취소");
             if (choice != 0)
                 return;
             RemoveCurrentGoal();
@@ -1142,19 +1181,25 @@ public sealed class GoalPane : FxHBox
         if (node == null || current == null)
             return;
         var title = GoalTitleDialog.Show(Owner, "✏ 칸 이름 고치기", node.Title);
-        if (title == null || title == node.Title)
-            return;
-        var parent = current.ParentOf(node);
+        if (title != null && title != node.Title)
+            RenameTo(node, title);
+    }
+
+    /// <summary>칸 이름을 바꾼다. 같은 층에 같은 이름이 있으면 안 바꾸고 false</summary>
+    private bool RenameTo(GoalStore.Node node, string title)
+    {
+        var parent = current!.ParentOf(node);
         if (parent != null && !string.Equals(title, node.Title, StringComparison.OrdinalIgnoreCase) && HasChild(parent, title))
         {
             ShowStatus("「" + title + "」 칸은 벌써 있어!", false);
-            return;
+            return false;
         }
         node.Title = title;
         Save();
         if (node == current.Root)
             SyncPicker();
         RefreshView();
+        return true;
     }
 
     /// <summary>칸 메모 창. 닫히면 적힌 대로 저장하고, 비워 두고 닫으면 메모를 지운다</summary>
@@ -1168,7 +1213,7 @@ public sealed class GoalPane : FxHBox
             if (!llm.IsReady)
                 throw new LlmException(llm.UnavailableReason);
             var message = "[지금 트리]\n" + Outline(goal.Root, 0) + "\n[메모 칸] [" + node.Id + "] " + node.Title;
-            return llm.Chat(NoteSystem.Replace("{이름}", PartnerName()), new[] { new LlmMessage(true, message) }, LlmMode.Fast);
+            return llm.Chat(FillPartner(NoteSystem), new[] { new LlmMessage(true, message) }, LlmMode.Fast);
         };
         var text = GoalNoteDialog.Show(Owner, node.Title, node.Note, generate).Trim();
         if (text == (node.Note ?? "").Trim())
@@ -1178,8 +1223,20 @@ public sealed class GoalPane : FxHBox
         RefreshView();
     }
 
-    /// <summary>같이 쪼개고 메모 · 말단 설명을 해 줄 파트너 이름. 파트너가 없으면 마도카</summary>
-    private static string PartnerName() => (Settings.Load().MainPartner ?? ChatProfile.Madoka).DisplayName;
+    /// <summary>같이 쪼개고 메모 · 말단 설명을 해 줄 파트너 이름. 파트너가 없으면 그 작품에서 정해둔 상대</summary>
+    private static string PartnerName() => Partner().DisplayName;
+
+    private static ChatProfile Partner()
+    {
+        var settings = Settings.Load();
+        return settings.MainPartner ?? settings.Series.Helper;
+    }
+
+    private static string FillPartner(string prompt)
+    {
+        var who = Partner();
+        return prompt.Replace("{이름}", who.DisplayName).Replace("{작품}", who.Series.Work).Replace("{말투}", who.Manner);
+    }
 
     private void RefreshPartner()
     {
@@ -1415,6 +1472,7 @@ public sealed class GoalPane : FxHBox
         }
         var goal = current;
         var partner = PartnerName();
+        var system = FillPartner(LeafSystem);
         AddLine(goal, true, "「" + node.Title + "」 설명해줘");
         Save();
         var message = "[지금 트리]\n" + Outline(goal.Root, 0) + "\n[물어본 칸] [" + node.Id + "] " + node.Title;
@@ -1423,7 +1481,7 @@ public sealed class GoalPane : FxHBox
         string reply;
         try
         {
-            reply = (await Task.Run(() => llm.Chat(LeafSystem.Replace("{이름}", partner), new[] { new LlmMessage(true, message) }, LlmMode.Fast)))?.Trim() ?? "";
+            reply = (await Task.Run(() => llm.Chat(system, new[] { new LlmMessage(true, message) }, LlmMode.Fast)))?.Trim() ?? "";
         }
         catch (Exception ex)
         {
@@ -1586,7 +1644,7 @@ public sealed class GoalPane : FxHBox
         var message = "[지금 트리]\n" + Outline(goal.Root, 0)
             + "\n[고른 칸] " + (focus == null ? "없음" : "[" + focus.Id + "] " + focus.Title)
             + "\n\n[사용자] " + text;
-        var system = SystemPrompt.Replace("{이름}", PartnerName());
+        var system = FillPartner(SystemPrompt);
         SetLocked(true);
         ShowStatus(PartnerThinking(), false);
         string raw;

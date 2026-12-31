@@ -40,6 +40,9 @@ public interface ILlmClient
     /// <summary>사진 한 장을 짧은 설명 글로. 빈 문자열은 "설명을 못 얻는다" — 다시 해봐야 소용없다</summary>
     string DescribeImage(byte[] jpeg);
 
+    /// <summary>PDF 하나를 내용을 되물어도 될 만큼 자세히 정리한 글로. 빈 문자열은 "못 읽는다" — 다시 해봐야 소용없다</summary>
+    string ReadPdf(byte[] pdf);
+
     /// <summary>주고받는 대화 — 성격과 지금까지 오간 말을 통째로. readLinks 면 방금 건넨 링크를 읽어도 된다</summary>
     string Chat(string? persona, IReadOnlyList<LlmMessage> turns, LlmMode mode, bool readLinks = false);
 }

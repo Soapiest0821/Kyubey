@@ -945,7 +945,7 @@ public sealed class MainWindow : FxStage
     private ChatPane BuildChat(Settings settings)
     {
         var pane = new ChatPane(llm, settings.TalkingTo, basePrompt, ShowHome, ShowUnread) { OnEscFull = EscFull };
-        pane.SetLikingDisplay(settings.ShowLiking, settings.LikingEmojis);
+        pane.SetLikingDisplay(settings.ShowLiking, settings.LikingEmojis, settings.LikingReasons);
         pane.SetNoteOptions(settings.SecretNotes, settings.NoteSingleClick);
         pane.SetTypingDelay(settings.TypingDelay, settings.TypingMsPerByte);
         if (chatReserve >= 0)
@@ -966,7 +966,7 @@ public sealed class MainWindow : FxStage
     {
         var main = settings.MainPartner;
         pane.SetProactive(main != null && pane.Profile == main);
-        pane.SetPartnerPicker(main, picked =>
+        pane.SetPartnerPicker(picked =>
         {
             Settings.SaveChatPartner(picked.Id);
             SwitchChat();
@@ -1441,7 +1441,7 @@ public sealed class MainWindow : FxStage
         StyleSheets.Refresh();
         todoPane.SetColors(settings.TodoColors);
         todoPane.Refresh();
-        chatPane.SetLikingDisplay(settings.ShowLiking, settings.LikingEmojis);
+        chatPane.SetLikingDisplay(settings.ShowLiking, settings.LikingEmojis, settings.LikingReasons);
         chatPane.SetNoteOptions(settings.SecretNotes, settings.NoteSingleClick);
         chatPane.SetTypingDelay(settings.TypingDelay, settings.TypingMsPerByte);
         chatPane.ReloadLiking();

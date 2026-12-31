@@ -252,6 +252,9 @@ public static class WindowDrag
                 return true;
             if (n is FxButton or FxCheckBox or System.Windows.Controls.Primitives.TextBoxBase or ListBox or ListBoxItem or System.Windows.Controls.Primitives.ScrollBar or Slider or ComboBox or Image { Cursor: not null })
                 return true;
+            // 손가락 커서를 단 건 누르는 자리다 (콤보 · 사진 말풍선 · 인용 …) — 창을 끌기 시작하면 손 떼는 신호가 안 와 클릭이 먹힌다
+            if (n is FrameworkElement { Cursor: { } cursor } && cursor == Cursors.Hand)
+                return true;
             if (n is FxLabel)
                 continue;
         }

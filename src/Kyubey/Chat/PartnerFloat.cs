@@ -9,7 +9,7 @@ namespace Kyubey.Chat;
 
 /// <summary>
 /// 수다를 전체화면으로 펴면 오른쪽 위에 뜨는 둥근 판 — 수다 상대 목록과 상대마다 안 읽은 말 수 (Java 판 PartnerFloat).
-/// 이름을 누르면 그 상대로 갈아탄다. 지금 상대는 칠해 두고, 파트너는 ♥. 손잡이로 끌어 옮긴다.
+/// 이름을 누르면 그 상대로 갈아탄다. 지금 상대는 칠해 둔다. 손잡이로 끌어 옮긴다.
 /// </summary>
 public sealed class PartnerFloat : FloatingPanel
 {
@@ -24,16 +24,16 @@ public sealed class PartnerFloat : FloatingPanel
         SetContent(new FxVBox(4, new FxLabel("수다 상대", "float-title"), rows));
     }
 
-    /// <summary>지금 상대 · 파트너 · 안 읽은 말을 새로 그린다</summary>
+    /// <summary>지금 상대 · 안 읽은 말을 새로 그린다</summary>
     public void Refresh(ChatPane current)
     {
-        var main = Settings.Load().MainPartner;
+        var settings = Settings.Load();
         rows.Children.Clear();
-        foreach (var profile in ChatProfile.All)
+        foreach (var profile in settings.Series.Members)
         {
             var now = profile == current.Profile;
             var name = now ? current.Nickname : profile.DisplayName;
-            var label = new FxLabel(name + (profile == main ? " ♥" : ""), "partner-name") { MaxWidth = double.MaxValue };
+            var label = new FxLabel(name, "partner-name") { MaxWidth = double.MaxValue };
             FxBox.SetGrow(label, true);
             var row = new FxHBox(4, label) { Alignment = Pos.CenterLeft };
             var unread = now ? current.Unread : ChatPane.UnreadOf(profile);

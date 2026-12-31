@@ -70,20 +70,21 @@ public static class SettingsDialog
         var folderButtons = new FxHBox(8, addFolder, removeFolder);
 
         // ── 캐릭터 디스플레이 ──
+        var members = settings.Series.Members;
         var mascotPaths = new Dictionary<ChatProfile, string>();
-        foreach (var p in ChatProfile.All)
+        foreach (var p in members)
         {
             if (settings.MascotImages.TryGetValue(p.Id, out var path) && path != null)
                 mascotPaths[p] = path;
         }
-        var fitWidth = ChatProfile.All.Where(p => settings.MascotFitWidth.Contains(p.Id)).ToHashSet();
+        var fitWidth = members.Where(p => settings.MascotFitWidth.Contains(p.Id)).ToHashSet();
 
         var mascotHint = new FxLabel("수다 화면 밖에선 파트너(없으면 위에서 고른 캐릭터), 수다 화면에선 지금 얘기하는 상대의 그림이 서. "
-            + "그림을 안 고른 상대는 안 띄우고, 마도카만 기본 그림이 있어.", "dialog-path-label") { WrapText = true };
+            + "그림을 안 고른 상대는 안 띄워.", "dialog-path-label") { WrapText = true };
 
         var showMascots = new List<Action>();
         var mascotRows = new FxVBox(10);
-        foreach (var p in ChatProfile.All)
+        foreach (var p in members)
         {
             var preview = FxImages.View(null, 60, 60);
             var frame = new FxStack(preview) { Width = 60, Height = 60 };
@@ -100,7 +101,7 @@ public static class SettingsDialog
                 var image = LoadMascot(p, file);
                 var wide = WiderThanDefault(image);
                 preview.Source = image;
-                var where = file ?? (p == ChatProfile.Madoka ? "기본 그림" : "없음 — 안 띄워");
+                var where = file ?? "없음 — 안 띄워";
                 pathLabel.Text = wide ? where + "\n" + (fitWidth.Contains(p) ? "가로에 맞춤" : "왼쪽으로 넓게") : where;
                 clear.IsEnabled = file != null;
                 fit.IsEnabled = wide;
@@ -174,13 +175,13 @@ public static class SettingsDialog
         var partnerGroup = new FxToggleGroup();
         var partnerToggles = new FxFlowPane(6, 6);
         partnerToggles.Children.Add(Toggle(partnerGroup, "없음", NoPartner, originalPartner == null));
-        foreach (var p in ChatProfile.All)
+        foreach (var p in members)
             partnerToggles.Children.Add(Toggle(partnerGroup, p.DisplayName, p, p == originalPartner));
 
-        var originalDisplay = ChatProfile.Of(settings.DisplayCharacter) ?? ChatProfile.Default;
+        var originalDisplay = ChatProfile.Of(settings.DisplayCharacter) is { } d && members.Contains(d) ? d : settings.Series.Default;
         var displayGroup = new FxToggleGroup();
         var displayToggles = new FxFlowPane(6, 6);
-        foreach (var p in ChatProfile.All)
+        foreach (var p in members)
             displayToggles.Children.Add(Toggle(displayGroup, p.DisplayName, p, p == originalDisplay));
         var displayTitle = new FxLabel("세울 캐릭터", "dialog-label");
         var displayHint = new FxLabel("파트너가 없을 때 수다 화면 밖에 설 캐릭터야. 파트너가 있으면 파트너가 서.", "dialog-path-label") { WrapText = true };
@@ -197,7 +198,7 @@ public static class SettingsDialog
         var partnerHint = new FxLabel("먼저 말을 걸고 할 일에 반응하는 건 파트너뿐이야. 딴 상대랑은 수다 화면 위 목록에서 얘기할 수 있어.\n"
             + "⚠ 신중히 골라줘. 한번 정한 파트너를 바꾸거나 끊으면 그 상대 마음이 크게 상할 수 있어.", "dialog-path-label") { WrapText = true };
 
-        var themeTitle = Section("위젯 색 테마", () => Select(themeGroup, (PickedPartner(partnerGroup) ?? ChatProfile.Default).Theme));
+        var themeTitle = Section("위젯 색 테마", () => Select(themeGroup, (PickedPartner(partnerGroup) ?? settings.Series.Default).Theme));
 
         // ── 할 일 색 ──
         IReadOnlyList<string> start = settings.TodoFollowTheme ? Theme.Of(settings.WidgetTheme).TodoPalette
@@ -329,6 +330,16 @@ public static class SettingsDialog
                 emojiFields[i].Text = Affection.DefaultEmojis[i];
         });
 
+        // ── 호감도 변동 이유 ──
+        var reasonGroup = new FxToggleGroup();
+        var reasonPartner = new FxRadioButton("파트너만 바로 보이기", "dialog-path-label") { Group = reasonGroup };
+        var reasonNow = new FxRadioButton("바로 보이기", "dialog-path-label") { Group = reasonGroup };
+        (settings.LikingReasons == Settings.ReasonsNow ? reasonNow : reasonPartner).IsSelected = true;
+        string? PickedReasons() => reasonNow.IsSelected ? Settings.ReasonsNow : null;
+        var reasonRow = new FxHBox(16, reasonPartner, reasonNow) { Alignment = Pos.CenterLeft };
+        var reasonHint = new FxLabel($"파트너만 바로 보이면 딴 상대 이유는 다음 날 아침 {Days.DayStartsAt}시에 열려. 이유는 수다 화면 위 호감도를 두 번 누르면 보여.", "dialog-path-label") { WrapText = true };
+        var reasonTitle = Section("호감도 변동 이유", () => reasonPartner.IsSelected = true);
+
         // ── 비밀 쪽지 ──
         var useNotes = new FxCheckBox("비밀 쪽지 보내기", "dialog-path-label") { IsSelected = settings.SecretNotes };
         var clickGroup = new FxToggleGroup();
@@ -388,8 +399,12 @@ public static class SettingsDialog
             var palette = pickers.Select(p => FxColorPicker.Hex(p.Value)).ToList();
             var todoMode = (TodoMode)todoModeGroup.Selected!.UserData!;
             settings.ScanRoots = list.Items.ToList();
-            settings.MascotImages = mascotPaths.ToDictionary(e => e.Key.Id, e => e.Value);
-            settings.MascotFitWidth = ChatProfile.All.Where(fitWidth.Contains).Select(p => p.Id).ToList();
+            // 여기 안 나오는 상대(마마마)의 그림 설정은 그대로 둔다
+            var shown = members.Select(p => p.Id).ToHashSet();
+            settings.MascotImages = settings.MascotImages.Where(e => !shown.Contains(e.Key))
+                .Concat(mascotPaths.Select(e => KeyValuePair.Create(e.Key.Id, e.Value))).ToDictionary(e => e.Key, e => e.Value);
+            settings.MascotFitWidth = settings.MascotFitWidth.Where(id => !shown.Contains(id))
+                .Concat(members.Where(fitWidth.Contains).Select(p => p.Id)).ToList();
             settings.MascotHidden = hideMascot.IsSelected;
             settings.DisplayCharacter = (displayGroup.Selected?.UserData as ChatProfile)?.Id;
             settings.ReserveMascotSpace = reserveSpace.IsSelected;
@@ -404,10 +419,11 @@ public static class SettingsDialog
             settings.EscExitsFullScreen = escFull.IsSelected;
             if (partner != originalPartner)
             {
-                PartnerBond.ApplyTo(settings, PartnerBond.Change(PartnerBond.Of(settings), partner, Days.NowMs()));
+                PartnerBond.ApplyTo(settings, settings.Series, PartnerBond.Change(PartnerBond.Of(settings, settings.Series), partner, Days.NowMs()));
                 settings.ChatPartner = null;
             }
             settings.ShowLiking = showLiking.IsSelected;
+            settings.LikingReasons = PickedReasons();
             settings.SecretNotes = useNotes.IsSelected;
             settings.NoteSingleClick = singleClick.IsSelected;
             settings.TypingDelay = useTyping.IsSelected;
@@ -440,7 +456,7 @@ public static class SettingsDialog
             themeGroup.Selected?.UserData, partnerGroup.Selected?.UserData, displayGroup.Selected?.UserData, todoModeGroup.Selected?.UserData,
             string.Join("|", pickers.Select(p => p.Value)), opacity.Value, usePretendard.IsSelected, openAurora.IsSelected, auroraTodos.IsSelected,
             startFull.IsSelected, escFull.IsSelected, showLiking.IsSelected, string.Join("|", emojiFields.Select(f => f.Text)),
-            useNotes.IsSelected, singleClick.IsSelected, useTyping.IsSelected, typingMs.Text,
+            PickedReasons(), useNotes.IsSelected, singleClick.IsSelected, useTyping.IsSelected, typingMs.Text,
         }.Select(o => o?.GetHashCode().ToString() + ":" + o));
         var originalForm = Form();
 
@@ -449,7 +465,7 @@ public static class SettingsDialog
         var widgetPage = Page(themeTitle, themeRow, opacityTitle, opacityRow, opacityHint, fontTitle, usePretendard,
             openTitle, openRow, auroraTodos, fullTitle, startFull, escFull, todoTitle, todoModeRow, pickerRow);
         var characterPage = Page(partnerTitle, partnerToggles, partnerHint, displayTitle, displayToggles, displayHint,
-            mascotTitle, mascotRow, likingTitle, showLiking, emojiRow, noteTitle, useNotes, clickRow, typingTitle, useTyping, typingRow);
+            mascotTitle, mascotRow, likingTitle, showLiking, emojiRow, reasonTitle, reasonRow, reasonHint, noteTitle, useNotes, clickRow, typingTitle, useTyping, typingRow);
         var folderPage = Page(foldersTitle, foldersSub, list, folderButtons);
 
         var scroll = new FxScroll(null, "keys-scroll") { FitToWidth = true, Height = 340 };

@@ -77,6 +77,7 @@ internal static class SelfTest
         public string Ask(string prompt, Llm.LlmMode mode) => "";
         public string Ocr(byte[] png) => "";
         public string DescribeImage(byte[] jpeg) => "";
+        public string ReadPdf(byte[] pdf) => "";
         public string Chat(string? persona, IReadOnlyList<Llm.LlmMessage> turns, Llm.LlmMode mode, bool readLinks = false) => "";
     }
 
