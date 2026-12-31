@@ -296,6 +296,8 @@ GEMINI_PROVIDER=google
 
 - `src/Kyubey.Core` — 화면 없이 도는 것들 (대화 기록 · 기억 · 호감도 · LLM · 할 일). 폰 앱과 같이 쓸 거라 WPF 를 쓰면 빌드가 깨진다.
 - `src/Kyubey` — PC 위젯 화면.
+- `src/Kyubey.Core/Sync` — 기기끼리 기록 맞추기. 바뀐 것만 뽑고 (`SyncFolder.Capture`) 받은 걸 합친다 (`Receive`). 아직 앱에는 안 이어져 있다.
+  규칙을 고쳤으면 `KYUBEY_SYNC_ROUNDS=30` 을 주고 `--selftest` 를 돌려 볼 것.
 
 ```
 Kyubey.exe --render <png> [chat|goal|notepad]   # 화면 하나를 창 없이 그려 PNG 로 (LLM 은 안 부른다)

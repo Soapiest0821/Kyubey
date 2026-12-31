@@ -136,6 +136,8 @@ internal static class SelfTest
                 Line($"line ids[{profile.Id}]: {lines.Count} {(ok ? "ok" : "BAD")}");
             }
 
+            Line("sync: " + SyncTest.Run(Path.Combine(Path.GetDirectoryName(reportPath)!, "sync-test")));
+
             var launcher = new Search.Launcher();
             Line($"resolve('dev'): {string.Join(" | ", launcher.Resolve("dev").Take(4).Select(r => r.Display))}");
         }
