@@ -29,6 +29,14 @@ public sealed class TodoDialog
     private const double FullHeight = 720;
     private const double FullPaneWidth = 360;
 
+    /// <summary>지금 떠 있는 창</summary>
+    private static TodoDialog? open;
+
+    public static bool IsOpen => open != null;
+
+    /// <summary>밖에서 할 일 파일을 고쳤을 때 — 떠 있는 창이 옛 내용으로 덮어쓰지 않게 새로 읽힌다</summary>
+    public static void Reload() => open?.Select(open.selected);
+
     private readonly TodoStore store = new();
     private readonly TodoPane pane = new();
     private readonly FxHBox week = new();
@@ -52,6 +60,7 @@ public sealed class TodoDialog
         pane.OnPostpone = docked.OnPostpone;
         pane.OnGoalDone = docked.OnGoalDone;
         pane.OnGoalRemove = docked.OnGoalRemove;
+        pane.OnLiking = docked.OnLiking;
         pane.OnChange = Draw;
         // 목표 쪼개기 화면은 메인 창에 있어서, 이 창을 닫고 나서 간다
         pane.OnGoal = (goalId, nodeId) =>
@@ -145,7 +154,15 @@ public sealed class TodoDialog
             root.FocusVisualStyle = null;
             root.Focus();
         };
-        dialog.ShowAndWait(owner);
+        open = this;
+        try
+        {
+            dialog.ShowAndWait(owner);
+        }
+        finally
+        {
+            open = null;
+        }
     }
 
     /// <summary>작은 위젯 가운데에 큰 달력을 맞추면 화면 밖으로 삐져나갈 수 있어서 화면 안으로 당긴다</summary>

@@ -43,7 +43,7 @@ public static class ChatArchiveDialog
         list.SelectionChanged += (_, _) =>
         {
             var entry = list.Selected;
-            Render(log, rows, entry, name, noteSingleClick, scroll);
+            Render(log, rows, entry, name, noteSingleClick, scroll, likingEmojis);
             ShowLiking(liking, entry, likingEmojis);
             // 긴 대화는 끝에서부터 읽는 게 보통이라 맨 아래로
             scroll.Dispatcher.BeginInvoke(scroll.ScrollToEnd, DispatcherPriority.Loaded);
@@ -109,7 +109,7 @@ public static class ChatArchiveDialog
     }
 
     private static void Render(FxVBox log, Dictionary<ChatHistory.Line, FrameworkElement> rows, ChatArchive.Entry? entry,
-        string name, bool noteSingleClick, FxScroll scroll)
+        string name, bool noteSingleClick, FxScroll scroll, IReadOnlyList<string>? emojis)
     {
         log.Children.Clear();
         rows.Clear();
@@ -135,7 +135,7 @@ public static class ChatArchiveDialog
                 if (ChatPane.ReplyOrigin(entry.Lines, l) is { } origin && rows.TryGetValue(origin, out var row))
                     ChatPane.ScrollTo(scroll, row);
             }
-            var r = Bubble(line, when, name, noteSingleClick, theirs, Jump);
+            var r = Bubble(line, when, name, noteSingleClick, theirs, Jump, emojis);
             rows[line] = r;
             log.Add(r);
             if (!line.Mine)
@@ -143,7 +143,7 @@ public static class ChatArchiveDialog
         }
     }
 
-    private static FrameworkElement Bubble(ChatHistory.Line line, DateTime at, string name, bool noteSingleClick, int theirsIndex, Action jump)
+    private static FrameworkElement Bubble(ChatHistory.Line line, DateTime at, string name, bool noteSingleClick, int theirsIndex, Action jump, IReadOnlyList<string>? emojis)
     {
         var mine = line.Mine;
         FrameworkElement label;
@@ -159,6 +159,10 @@ public static class ChatArchiveDialog
         else if (line.Note)
         {
             label = SecretNote.Bubble(line, name, noteSingleClick, null);
+        }
+        else if (line.Todo)
+        {
+            label = TodoBubble.Bubble(line, theirsIndex, null, emojis);
         }
         else
         {

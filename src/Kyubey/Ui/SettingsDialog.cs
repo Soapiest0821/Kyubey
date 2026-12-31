@@ -244,14 +244,14 @@ public static class SettingsDialog
 
         var todoTitle = Section("할 일 색", () => Select(todoModeGroup, TodoMode.Default));
 
-        // ── 위젯 투명도 ──
+        // ── 위젯 불투명도 ──
         var originalOpacity = settings.WidgetOpacity;
         var opacity = new FxSlider(Settings.MinOpacity, Settings.MaxOpacity, settings.WidgetOpacity)
         {
             TickFrequency = 0.1,
             IsSnapToTickEnabled = true,
             TickPlacement = System.Windows.Controls.Primitives.TickPlacement.BottomRight,
-            SmallChange = 0.05,
+            SmallChange = 0.1,
             LargeChange = 0.1,
         };
         FxBox.SetGrow(opacity, true);
@@ -276,8 +276,8 @@ public static class SettingsDialog
         };
         opacityValue.Text = OpacityText(opacity.Value);
 
-        var opacityTitle = Section("위젯 투명도", () => opacity.Value = Settings.DefaultOpacity);
-        var opacityHint = new FxLabel("왼쪽이 더 비치고, 오른쪽 끝은 완전 불투명이야. 글씨와 그림은 그대로야.", "dialog-path-label");
+        var opacityTitle = Section("위젯 불투명도", () => opacity.Value = Settings.DefaultOpacity);
+        var opacityHint = new FxLabel("20%가 가장 많이 비치고, 100%는 하나도 안 비쳐. 글씨와 그림은 그대로야.", "dialog-path-label");
         var opacityRow = new FxHBox(10, opacity, opacityValue) { Alignment = Pos.CenterLeft };
 
         // ── 글꼴 ──
@@ -387,6 +387,15 @@ public static class SettingsDialog
             typingMs.Text = Settings.DefaultTypingMsPerByte.ToString();
         });
 
+        // ── 답할 때 생각 ──
+        var thinkGroup = new FxToggleGroup();
+        var thinkMinimal = new FxRadioButton("거의 안 하기 (minimal)", "dialog-path-label") { Group = thinkGroup };
+        var thinkLow = new FxRadioButton("조금 하기 (low)", "dialog-path-label") { Group = thinkGroup };
+        (settings.ChatThinking == Settings.ThinkingLow ? thinkLow : thinkMinimal).IsSelected = true;
+        var thinkRow = new FxHBox(16, thinkMinimal, thinkLow) { Alignment = Pos.CenterLeft };
+        var thinkHint = new FxLabel("거의 안 하면 답이 싸고 빨라. 수다 답에만 먹고, 서류 만들기 · 기억 접기 · 목표 쪼개기는 늘 low 야.", "dialog-path-label") { WrapText = true };
+        var thinkTitle = Section("답할 때 생각", () => thinkMinimal.IsSelected = true);
+
         // ── 저장 / 취소 ──
         var error = new FxLabel("", "dialog-path-label") { Visibility = Visibility.Collapsed };
 
@@ -427,6 +436,7 @@ public static class SettingsDialog
             settings.SecretNotes = useNotes.IsSelected;
             settings.NoteSingleClick = singleClick.IsSelected;
             settings.TypingDelay = useTyping.IsSelected;
+            settings.ChatThinking = thinkLow.IsSelected ? Settings.ThinkingLow : Settings.ThinkingMinimal;
             settings.TypingMsPerByte = string.IsNullOrWhiteSpace(typingMs.Text) ? Settings.DefaultTypingMsPerByte : int.Parse(typingMs.Text);
             var emojis = emojiFields.Select((f, i) => f.Text.Trim().Length == 0 ? Affection.DefaultEmojis[i] : f.Text.Trim()).ToList();
             settings.LikingEmojis = emojis.SequenceEqual(Affection.DefaultEmojis) ? null : emojis;
@@ -456,7 +466,7 @@ public static class SettingsDialog
             themeGroup.Selected?.UserData, partnerGroup.Selected?.UserData, displayGroup.Selected?.UserData, todoModeGroup.Selected?.UserData,
             string.Join("|", pickers.Select(p => p.Value)), opacity.Value, usePretendard.IsSelected, openAurora.IsSelected, auroraTodos.IsSelected,
             startFull.IsSelected, escFull.IsSelected, showLiking.IsSelected, string.Join("|", emojiFields.Select(f => f.Text)),
-            PickedReasons(), useNotes.IsSelected, singleClick.IsSelected, useTyping.IsSelected, typingMs.Text,
+            PickedReasons(), useNotes.IsSelected, singleClick.IsSelected, useTyping.IsSelected, typingMs.Text, thinkLow.IsSelected,
         }.Select(o => o?.GetHashCode().ToString() + ":" + o));
         var originalForm = Form();
 
@@ -465,7 +475,8 @@ public static class SettingsDialog
         var widgetPage = Page(themeTitle, themeRow, opacityTitle, opacityRow, opacityHint, fontTitle, usePretendard,
             openTitle, openRow, auroraTodos, fullTitle, startFull, escFull, todoTitle, todoModeRow, pickerRow);
         var characterPage = Page(partnerTitle, partnerToggles, partnerHint, displayTitle, displayToggles, displayHint,
-            mascotTitle, mascotRow, likingTitle, showLiking, emojiRow, reasonTitle, reasonRow, reasonHint, noteTitle, useNotes, clickRow, typingTitle, useTyping, typingRow);
+            mascotTitle, mascotRow, likingTitle, showLiking, emojiRow, reasonTitle, reasonRow, reasonHint, noteTitle, useNotes, clickRow, typingTitle, useTyping, typingRow,
+            thinkTitle, thinkRow, thinkHint);
         var folderPage = Page(foldersTitle, foldersSub, list, folderButtons);
 
         var scroll = new FxScroll(null, "keys-scroll") { FitToWidth = true, Height = 340 };
@@ -561,16 +572,8 @@ public static class SettingsDialog
     /// <summary>위젯 창에만 테마 · 투명도를 비춰본다 (Java 판 applyStyle(owner.getScene(), …))</summary>
     private static void Preview(FxStage owner, Theme theme, double opacity) => owner.PreviewSheet(theme, opacity);
 
-    /// <summary>1 → "기본", 0.9 → "10% 더 비침", 1.5 → "50% 불투명", MAX → "완전 불투명"</summary>
-    private static string OpacityText(double v)
-    {
-        if (v >= Settings.MaxOpacity - 1e-6)
-            return "완전 불투명";
-        if (v > 1.0)
-            return Math.Round((v - 1.0) / (Settings.MaxOpacity - 1.0) * 100, MidpointRounding.AwayFromZero) + "% 불투명";
-        var percent = (long)Math.Round((1.0 - v) * 100, MidpointRounding.AwayFromZero);
-        return percent == 0 ? "기본" : percent + "% 더 비침";
-    }
+    /// <summary>배율을 위젯 바탕의 불투명도로 — 0.4 → "20%", 1.8 → "90%"</summary>
+    internal static string OpacityText(double v) => Math.Round(v / Settings.MaxOpacity * 100, MidpointRounding.AwayFromZero) + "%";
 
     /// <summary>칸 제목 + 오른쪽 끝의 "기본으로"</summary>
     private static FxHBox Section(string title, Action reset)

@@ -138,6 +138,9 @@ public sealed class ChatProfile
     /// <summary>엑셀 · 워드 서류를 만들어 줄 수 있는지 (ChatPaper) — 회계인 유우카만</summary>
     public bool MakesPapers => this == Yuuka;
 
+    /// <summary>말을 듣고 할 일을 적고 체크해 주는지 (ChatTodo) — 유우카만</summary>
+    public bool KeepsTodos => this == Yuuka;
+
     /// <summary>어린아이인지 — 연애로 읽힐 말은 안 하게 한다</summary>
     public bool IsChild => this == Ibuki;
 

@@ -116,6 +116,23 @@ public static partial class ChatFile
         }
     }
 
+    /// <summary>방금 만든 서류에 든 글 — 상대 파일에 적어두는 caption 과 같은 꼴</summary>
+    internal static string TextOf(string ext, byte[] bytes) => Read("made." + ext, bytes) ?? "";
+
+    /// <summary>전에 보낸 파일을 그대로 한 벌 더. 파일이 없어졌으면 null</summary>
+    internal static Taken? Copy(ChatHistory.Line line, string dir)
+    {
+        try
+        {
+            var file = Paths.Resolve(line.File);
+            return File.Exists(file) ? Put(File.ReadAllBytes(file), NameOf(line), dir) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>파일에 든 글. LLM 이 읽어야 하는 건 null</summary>
     private static string? Read(string file, byte[] bytes)
     {
@@ -204,7 +221,7 @@ public static partial class ChatFile
     {
         var info = new FileInfo(Paths.Resolve(line.File));
         var under = Ext(info.Name).ToUpperInvariant() + (info.Exists ? " · " + SizeOf(info.Length) : " · 파일이 없어졌어");
-        var box = ChatPane.TextBubble("📄 " + NameOf(line) + "\n" + under, line.Mine, theirsIndex);
+        var box = ChatPane.TextBubble("📄 " + NameOf(line) + "\n" + under, line.Mine, theirsIndex, true);
         box.Cursor = Cursors.Hand;
         box.MouseLeftButtonUp += (_, e) =>
         {

@@ -212,6 +212,7 @@ public sealed class MainWindow : FxStage
         };
         todoPane.OnGoalDone = (goalId, nodeId, done) => goalPane!.MarkDone(goalId, nodeId, done);
         todoPane.OnGoalRemove = (goalId, nodeId) => goalPane!.DropTodo(goalId, nodeId);
+        todoPane.OnLiking = ShiftLiking;
         todoPane.OnPostpone = todo => chatPane!.ScoldPostpone(TodoText(todo));
 
         topBox = new FxVBox(10, inputField, resultList, todoRow) { Alignment = Pos.TopCenter, Padding = new Thickness(0, TopPad, 0, 0) };
@@ -253,6 +254,13 @@ public sealed class MainWindow : FxStage
                 });
         };
         chatPane = BuildChat(Settings.Load());
+        var fileClock = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        fileClock.Tick += (_, _) =>
+        {
+            todoPane.SettleMissed();
+            CheckTodoFiles();
+        };
+        fileClock.Start();
         ChatAvatar.RefreshAll(() => chatPane.RefreshMembers());
 
         // ── 겹 (화면 · 그림 · 배지 · 상대 목록) ──
@@ -378,7 +386,58 @@ public sealed class MainWindow : FxStage
     }
 
     private static string TodoText(TodoStore.Todo todo) =>
-        todo.Content + " (" + todo.Category + (todo.Overdue ? ", " + todo.OverdueSince + "부터 밀려 있던 것" : "") + ")";
+        todo.Content + " (" + todo.Category + (todo.Overdue && todo.Behind ? ", " + todo.OverdueSince + "부터 밀려 있던 것" : "")
+        + (todo.DueAt > 0 ? ", 마감 " + TodoDue.Text(todo.DueAt, DateTime.Now) : "") + ")";
+
+    /// <summary>유우카가 할 일을 고칠 때 알아야 할 것</summary>
+    private static string TodoNote(TodoStore.Todo todo) =>
+        (todo.GoalId != null ? " — 목표에서 온 거라 빼기는 안 됨" : "")
+        + (todo.FromYuuka ? " — 네가 적어 준 일" + (todo.DueAt == 0 ? "" : $", 호감도 +{TodoDue.Gain(todo)}/-{TodoDue.Loss(todo)}")
+            + (todo.DueAt > 0 && todo.Behind ? ", 마감을 넘겨서 마감은 못 바꿈" : "") : "");
+
+    /// <summary>할 일 마감 때문에 who 의 호감도를 움직인다. 지금 얘기하는 상대가 아니면 파일만 고친다</summary>
+    private void ShiftLiking(ChatProfile who, int delta, TodoStore.Todo todo, bool undone)
+    {
+        var inner = DueInner.Of(todo.Content, delta, undone);
+        if (chatPane.Profile == who)
+        {
+            chatPane.ShiftLiking(delta, inner);
+            return;
+        }
+        var affection = new Affection(who.PathOf("affection.json"));
+        affection.ChangeTo(affection.Load() + delta, delta, inner);
+    }
+
+    private bool checkingFiles;
+
+    /// <summary>할 일에 걸어둔 파일의 저장이 멎었으면 유우카가 다 했는지 묻는다 (1분마다, 한 번에 하나). 유우카랑 얘기할 때만</summary>
+    private async void CheckTodoFiles()
+    {
+        if (checkingFiles || !chatPane.Profile.KeepsTodos)
+            return;
+        var watched = todoPane.Watched().Select(t => (t.Id, t.Content, File: t.WatchFile!, t.WatchSeen, t.WatchAsked)).ToList();
+        if (watched.Count == 0)
+            return;
+        checkingFiles = true;
+        try
+        {
+            // 네트워크 드라이브면 오래 걸릴 수 있어서 화면 스레드 밖에서 본다
+            var times = await Task.Run(() => watched.Select(t => TodoPane.WrittenAt(t.File)).ToList());
+            for (var i = 0; i < watched.Count; i++)
+            {
+                var todo = watched[i];
+                if (!ChatTodo.Ripe(times[i], todo.WatchSeen, todo.WatchAsked, Days.NowMs()))
+                    continue;
+                if (chatPane.AskFileDone(todo.Id, todo.Content))
+                    todoPane.Asked(todo.Id, times[i]);
+                return;
+            }
+        }
+        finally
+        {
+            checkingFiles = false;
+        }
+    }
 
     // ── 창 포커스 ──
 
@@ -388,6 +447,7 @@ public sealed class MainWindow : FxStage
         if (swapping && swapFromActive)
             return;
         todoPane.Refresh();
+        todoPane.SettleMissed();
         var overdue = todoPane.Overdue().Select(t => t.Content + " (" + t.Category + ", " + t.OverdueSince + "부터)").ToList();
         chatPane.RemindTodos(todoPane.Day, overdue);
         chatPane.WidgetFocused(true);
@@ -950,8 +1010,28 @@ public sealed class MainWindow : FxStage
         pane.SetTypingDelay(settings.TypingDelay, settings.TypingMsPerByte);
         if (chatReserve >= 0)
             ReserveChat(pane, false);
-        pane.SetTodoSource(() => todoPane.Todos.Select(todo => new ChatPane.TodoLine(todo.Content,
-            (todo.Done ? "[x] " : "[ ] ") + TodoText(todo))).ToList());
+        pane.SetThinking(settings.ChatThinking);
+        pane.SetTodoDesk(new ChatPane.TodoDesk
+        {
+            Items = () =>
+            {
+                todoPane.EnsureToday();
+                return todoPane.Todos.Select(todo => new ChatPane.TodoLine(todo.Id, todo.Content,
+                    (todo.Done ? "[x] " : "[ ] ") + TodoText(todo), !todo.Done && todo.DoneOn == null, TodoNote(todo))).ToList();
+            },
+            Write = w => todoPane.Write(w.Content, w.Due, w.Gain, w.Loss),
+            Mark = todoPane.Mark,
+            Find = note =>
+            {
+                return todoPane.Current(note.Id, note.Content) is not { } todo ? null : new ChatHistory.TodoNote
+                {
+                    Id = todo.Id, Content = todo.Content, Due = todo.DueAt, Gain = TodoDue.Gain(todo), Loss = TodoDue.Loss(todo),
+                };
+            },
+            Erase = todoPane.Erase,
+            Edit = (id, e) => e.Drop ? todoPane.Remove(id) : todoPane.Edit(id, e.Content, e.Due, e.Gain, e.Loss),
+            PickFile = todoPane.PickFile,
+        });
         pane.SetOnMadoka(text =>
         {
             if (Shown && Focused && Front.WindowState != WindowState.Minimized)
@@ -1444,6 +1524,7 @@ public sealed class MainWindow : FxStage
         chatPane.SetLikingDisplay(settings.ShowLiking, settings.LikingEmojis, settings.LikingReasons);
         chatPane.SetNoteOptions(settings.SecretNotes, settings.NoteSingleClick);
         chatPane.SetTypingDelay(settings.TypingDelay, settings.TypingMsPerByte);
+        chatPane.SetThinking(settings.ChatThinking);
         chatPane.ReloadLiking();
         SwitchChat();
         if (aurora && !settings.IsHotkeyAurora)
@@ -1541,6 +1622,9 @@ public sealed class MainWindow : FxStage
     /// <summary>다음에 열었을 때 치던 게 남아 있으면 지저분해서 비워둔다 (수다 화면은 안 건드린다)</summary>
     private void HideWidget()
     {
+        // 대화 상자가 떠 있을 때 숨으면 그것만 남는다
+        if (Modal != null)
+            return;
         inputField.Clear();
         HideResults();
         SetPrompt(PromptText);
@@ -1581,6 +1665,11 @@ public sealed class MainWindow : FxStage
         Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {
             front.Topmost = false;
+            if (Modal is { } modal)
+            {
+                modal.Activate();
+                return;
+            }
             // 메모를 크게 펴 둔 채면 적는 칸 대신 지금 쓰던 단으로
             var target = focusTarget == notepadPane.Input ? notepadPane.TypingField : focusTarget;
             if (target == chatPane.Input)

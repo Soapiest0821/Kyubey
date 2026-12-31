@@ -7,11 +7,13 @@ public enum LlmMode
     Normal,
     /// <summary>생각을 줄이고 빨리 답한다</summary>
     Fast,
+    /// <summary>거의 생각하지 않는다 — 제일 싸고 빠르다. 모델은 Fast 와 같다</summary>
+    Minimal,
 }
 
 public static class LlmModeExtensions
 {
-    public static string Label(this LlmMode mode) => mode == LlmMode.Fast ? "빠른" : "일반";
+    public static string Label(this LlmMode mode) => mode == LlmMode.Normal ? "일반" : "빠른";
 }
 
 /// <summary>오간 말 한 줄. Mine 이 true 면 내가 한 말</summary>
@@ -45,6 +47,9 @@ public interface ILlmClient
 
     /// <summary>주고받는 대화 — 성격과 지금까지 오간 말을 통째로. readLinks 면 방금 건넨 링크를 읽어도 된다</summary>
     string Chat(string? persona, IReadOnlyList<LlmMessage> turns, LlmMode mode, bool readLinks = false);
+
+    /// <summary>rule 대로 said 를 보고 번호 몇 자만 고르게 한다 — 생각 없이, 답도 아주 짧게 (ChatTodo)</summary>
+    string Pick(string rule, string said);
 }
 
 /// <summary>화면에 그대로 보여줄 실패</summary>

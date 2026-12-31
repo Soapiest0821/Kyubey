@@ -53,17 +53,21 @@ public sealed class Theme
 }
 """);
     public static readonly Theme Pastel = new("pastel", "파스텔 그라데이션", Remap("255, 181, 217", "214, 204, 245", "255, 105, 160", "160, 140, 220", "154, 96, 125", "130, 120, 170", "122, 85, 102", "100, 95, 130", "#ff69a0", "#a594e0", "#ff85b3", "#b8aaea", "#4a2c3a", "#3d3a55", "#7a5566", "#6a6788", "#3a1f2c", "#2c2a42", "#b32b5e", "#6f5fb8", "#9b7383", "#8c89a8", "#c2557f", "#8a78d0", "#d6417f", "#7d6ad0", "#c86bd6", "#8fc7ee", "#ffe3ef", "#ece8fb", "#fff0f6", "#f5f3fd", "#ffd2e6", "#e2dcf7", "#ffe4f0", "#ede9fb", "#e0136f", "#c75a4a"), """
-.widget-root, .dialog-root {
+.widget-root {
     -fx-background-color: linear-gradient(to bottom right,
-        rgba(218, 206, 255, 0.55), rgba(190, 226, 255, 0.55) 50%, rgba(196, 240, 222, 0.55));
+        rgba(218, 206, 255, 0.5), rgba(190, 226, 255, 0.5) 50%, rgba(196, 240, 222, 0.5));
+}
+.dialog-root {
+    -fx-background-color: linear-gradient(to bottom right,
+        rgba(218, 206, 255, 0.9), rgba(190, 226, 255, 0.9) 50%, rgba(196, 240, 222, 0.9));
 }
 .dialog-root-drop {
     -fx-background-color: linear-gradient(to bottom right,
-        rgba(218, 206, 255, 0.78), rgba(190, 226, 255, 0.78) 50%, rgba(196, 240, 222, 0.78));
+        rgba(218, 206, 255, 0.95), rgba(190, 226, 255, 0.95) 50%, rgba(196, 240, 222, 0.95));
 }
 .notice-root {
     -fx-background-color: linear-gradient(to bottom right,
-        rgba(226, 216, 255, 0.93), rgba(204, 232, 255, 0.93) 50%, rgba(208, 244, 228, 0.93));
+        rgba(226, 216, 255, 0.96), rgba(204, 232, 255, 0.96) 50%, rgba(208, 244, 228, 0.96));
 }
 .list-view {
     -fx-background-color: rgba(255, 255, 255, 0.25);
@@ -71,17 +75,21 @@ public sealed class Theme
 }
 """ + CycleCss("#c9f0ee", "#e8f4c2", "#f3d6f0", "#f3e7d3", "#d3daf8", "#fcdfd8") + ChatCycleCss("#fcdfd8", "#f8e3d5", "#f3e7d3", "#f3f1cb", "#e8f4c2", "#c6f2ca",       "#c9f0ee", "#cee6f4", "#d3daf8", "#e4d4f6", "#f3d6f0", "#f8d7e2"));
     public static readonly Theme GrayGradient = new("gray-gradient", "회색 그라데이션", Gray.colors, """
-.widget-root, .dialog-root {
+.widget-root {
     -fx-background-color: linear-gradient(to bottom right,
-        rgba(232, 234, 239, 0.6), rgba(196, 200, 210, 0.55) 55%, rgba(160, 166, 180, 0.55));
+        rgba(232, 234, 239, 0.5), rgba(196, 200, 210, 0.5) 55%, rgba(160, 166, 180, 0.5));
+}
+.dialog-root {
+    -fx-background-color: linear-gradient(to bottom right,
+        rgba(232, 234, 239, 0.9), rgba(196, 200, 210, 0.9) 55%, rgba(160, 166, 180, 0.9));
 }
 .dialog-root-drop {
     -fx-background-color: linear-gradient(to bottom right,
-        rgba(232, 234, 239, 0.8), rgba(196, 200, 210, 0.78) 55%, rgba(160, 166, 180, 0.78));
+        rgba(232, 234, 239, 0.95), rgba(196, 200, 210, 0.95) 55%, rgba(160, 166, 180, 0.95));
 }
 .notice-root {
     -fx-background-color: linear-gradient(to bottom right,
-        rgba(238, 240, 244, 0.94), rgba(206, 210, 220, 0.93) 55%, rgba(176, 182, 196, 0.93));
+        rgba(238, 240, 244, 0.96), rgba(206, 210, 220, 0.96) 55%, rgba(176, 182, 196, 0.96));
 }
 .list-view {
     -fx-background-color: rgba(255, 255, 255, 0.25);
@@ -169,6 +177,8 @@ public sealed class Theme
             sb.Append($$"""
                 .chat-theirs.chat-cycle-{{i}} { -fx-background-color: {{colors[i]}}; -fx-text-fill: #3d3a55; }
                 .chat-theirs.chat-cycle-{{i}} .chat-text { -fx-fill: #3d3a55; }
+                .chat-theirs.chat-card.chat-cycle-{{i}} { -fx-background-color: derive({{colors[i]}}, 35%); }
+                .chat-theirs.chat-card.chat-cycle-{{i}}:hover { -fx-background-color: derive({{colors[i]}}, 10%); }
 
                 """);
         }

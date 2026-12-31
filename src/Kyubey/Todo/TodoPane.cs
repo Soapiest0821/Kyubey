@@ -1,3 +1,4 @@
+using File = System.IO.File;
 using IOException = System.IO.IOException;
 using System.Text.Json;
 using System.Windows;
@@ -5,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using Kyubey.Chat;
+using Kyubey.Core;
 using Kyubey.Fx;
 using Kyubey.Fx.Styling;
 
@@ -24,6 +27,8 @@ public sealed class TodoPane : FxScroll
     private const string OverdueClass = "todo-text-overdue";
     private const string StruckClass = "todo-text-struck";
     private const string Prompt = "할 일 입력 (Enter)";
+    private const string AddPrompt = "할 일 (Enter) · 마감은 ~18:30";
+    private const string YuukaOnly = "유우카가 적어 준 일이라 유우카만 체크할 수 있어. 다 했으면 유우카한테 말해줘";
     private const string Orphan = "#9b9b9b";
 
     public enum Milestone { Half, All, Extra }
@@ -44,6 +49,8 @@ public sealed class TodoPane : FxScroll
     public Action<string, string, bool> OnGoalDone { get; set; } = (_, _, _) => { };
     /// <summary>목표에서 내려온 할 일을 손으로 지우면</summary>
     public Action<string, string> OnGoalRemove { get; set; } = (_, _) => { };
+    /// <summary>마감 때문에 호감도가 움직일 때 — 상대, 움직일 만큼, 할 일, 체크를 풀어 되돌리는 것인지</summary>
+    public Action<ChatProfile, int, TodoStore.Todo, bool> OnLiking { get; set; } = (_, _, _, _) => { };
     /// <summary>빈 데를 두 번 누르면 — 할 일 창</summary>
     public Action OnOpen { get; set; } = () => { };
 
@@ -113,7 +120,7 @@ public sealed class TodoPane : FxScroll
 
     /// <summary>전날에서 넘어와 아직 못 끝낸 할 일 — 상대가 재촉할 거리</summary>
     public List<TodoStore.Todo> Overdue() =>
-        day?.Todos.Where(t => t.Overdue && !t.Done && t.DoneOn == null).ToList() ?? new List<TodoStore.Todo>();
+        day?.Todos.Where(t => t.Overdue && t.Behind && !t.Done && t.DoneOn == null).ToList() ?? new List<TodoStore.Todo>();
 
     private void Render(string? warning)
     {
@@ -139,8 +146,8 @@ public sealed class TodoPane : FxScroll
         for (var i = 0; i < categories.Count; i++)
         {
             var category = categories[i];
-            // 목표 카테고리는 할 일이 없으면 숨긴다
-            if (TodoStore.IsGoalCategory(category.Id) && byCategory[category.Id].Count == 0)
+            // 목표 · 유우카 카테고리는 할 일이 없으면 숨긴다
+            if (TodoStore.IsAutoCategory(category.Id) && byCategory[category.Id].Count == 0)
                 continue;
             body.Add(Group(category, palette[i % palette.Count], byCategory[category.Id]));
         }
@@ -163,9 +170,12 @@ public sealed class TodoPane : FxScroll
 
         if (category != null)
         {
-            var plus = new FxButton("+", "todo-goal-add") { Focusable = false };
-            plus.Click += () => OpenAdder(group, category, color);
-            chip.Add(plus);
+            if (!TodoStore.IsYuukaCategory(category.Id))
+            {
+                var plus = new FxButton("+", "todo-goal-add") { Focusable = false };
+                plus.Click += () => OpenAdder(group, category, color);
+                chip.Add(plus);
+            }
 
             var menu = new FxContextMenu(
                 new FxMenuItem("이름 바꾸기", () => OpenRename(group, chip, category)),
@@ -183,31 +193,50 @@ public sealed class TodoPane : FxScroll
         return group;
     }
 
-    /// <summary>할 일 한 줄: 네잎 체크칸 · 내용</summary>
+    /// <summary>할 일 한 줄: 네잎 체크칸 · 내용 (마감이 있으면 그 밑에 마감과 호감도)</summary>
     private FxHBox Row(TodoStore.Todo todo, string color)
     {
         var clover = new Clover(ColorOf(color), todo.Done);
         var text = new FxLabel(todo.Content, "todo-text") { WrapText = true };
         MarkText(text, todo);
-        FxBox.SetGrow(text, true);
+        var due = new FxLabel("", "todo-due") { WrapText = true };
+        MarkDue(due, todo);
+        var words = new FxVBox(0, text, due);
+        FxBox.SetGrow(words, true);
 
-        var row = Css.Add(new FxHBox(10, clover, text), "todo-row");
+        var row = Css.Add(new FxHBox(10, clover, words), "todo-row");
         row.Alignment = Pos.CenterLeft;
+        if (todo.FromYuuka)
+        {
+            clover.Cursor = Cursors.Arrow;
+            FxTooltip.Install(clover, YuukaOnly);
+        }
 
         clover.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
+            if (todo.FromYuuka)
+            {
+                ShowWarning(YuukaOnly);
+                return;
+            }
             Flip(todo, () =>
             {
                 clover.Set(todo.Done);
                 MarkText(text, todo);
+                MarkDue(due, todo);
             });
         };
 
         var postpone = new FxMenuItem("내일로 미루기", () => Postpone(todo));
+        var setDue = new FxMenuItem(todo.DueAt == 0 ? "마감 정하기" : "마감 바꾸기", () => OpenDue(words, due, todo));
+        var dropDue = new FxMenuItem("마감 없애기", () => SetDue(todo, 0));
         var menu = new FxContextMenu(
-            new FxMenuItem("이름 바꾸기", () => OpenTodoRename(row, text, todo)),
+            new FxMenuItem("이름 바꾸기", () => OpenTodoRename(words, text, todo)),
             MoveMenu(todo),
+            setDue,
+            dropDue,
+            WatchItem(todo),
             postpone,
             new FxMenuItem("지우기", () =>
             {
@@ -223,6 +252,8 @@ public sealed class TodoPane : FxScroll
         {
             e.Handled = true;
             postpone.Disabled = todo.Done || todo.DoneOn != null || DateOnly.Parse(day!.Date) < TodoStore.Today();
+            setDue.Disabled = !CanSetDue(todo);
+            dropDue.Disabled = todo.DueAt == 0 || !CanSetDue(todo);
             menu.ShowAtMouse(row);
         };
         return row;
@@ -240,9 +271,11 @@ public sealed class TodoPane : FxScroll
         {
             ShowWarning("다른 날 기록을 못 고쳤어: " + ex.Message);
         }
+        var liking = Settle(todo);
         drawn();
         var milestone = todo.Done ? MilestoneOf(todo) : null;
-        SaveDay();
+        if (SaveDay())
+            liking?.Invoke();
         if (milestone != null)
             OnDone(todo, milestone.Value);
         if (todo.GoalId != null && todo.GoalNode != null)
@@ -253,13 +286,265 @@ public sealed class TodoPane : FxScroll
         }
     }
 
-    /// <summary>딴 데(오로라)에서 체크칸을 누른 것 — 여기서 누른 것과 똑같이. 지금 보이는 날 것이 아니면 아무 일도 없다</summary>
+    /// <summary>
+    /// 마감을 지켰는지 넘겼는지 보고 움직인 호감도를 할 일(과 사본들)에 적는다. 움직일 게 없으면 null.
+    /// 돌려준 건 오늘 파일까지 저장한 뒤에 부른다 — 저장을 못 했는데 호감도만 자꾸 움직이지 않게
+    /// </summary>
+    private Action? Settle(TodoStore.Todo todo)
+    {
+        var delta = TodoDue.Change(todo, Days.NowMs());
+        if (delta == 0)
+            return null;
+        var undone = todo.Liking != 0;
+        var who = undone ? ChatProfile.Of(todo.LikingWho) ?? ChatProfile.Yuuka : ChatProfile.Yuuka;
+        try
+        {
+            store.EachCopy(day!, todo, (t, _) =>
+            {
+                t.Liking = undone ? 0 : delta;
+                t.LikingWho = undone ? null : who.Id;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            ShowWarning("다른 날 기록을 못 고쳤어: " + ex.Message);
+        }
+        return () => OnLiking(who, delta, todo, undone);
+    }
+
+    /// <summary>유우카가 적어 준 일을 안 끝낸 채 마감을 넘겼으면 호감도를 깎는다 (1분마다 · 위젯에 들어올 때)</summary>
+    public void SettleMissed()
+    {
+        EnsureToday();
+        if (day == null)
+            return;
+        var changes = day.Shown().Select(Settle).OfType<Action>().ToList();
+        if (changes.Count == 0)
+            return;
+        var saved = SaveDay();
+        Render(null);
+        TodoDialog.Reload();
+        if (saved)
+            changes.ForEach(change => change());
+    }
+
+    /// <summary>딴 데(오로라)에서 체크칸을 누른 것 — 여기서 누른 것과 똑같이. 지금 보이는 날 것이 아니거나 유우카가 적어 준 거면 아무 일도 없다</summary>
     public void Toggle(TodoStore.Todo todo)
+    {
+        if (!todo.FromYuuka)
+            FlipShown(todo);
+    }
+
+    private void FlipShown(TodoStore.Todo todo)
     {
         if (day == null || !day.Todos.Contains(todo))
             return;
         Flip(todo, () => { });
         Render(null);
+    }
+
+    // ── 유우카가 말을 듣고 고치는 것 (ChatPane.TodoDesk) — 늘 오늘 것만 ──
+
+    /// <summary>메모리에 든 게 오늘 것이 아니거나 할 일 창이 파일을 고쳤을 수 있으면 새로 읽는다</summary>
+    public void EnsureToday()
+    {
+        if (day == null || day.Date != Days.Iso(TodoStore.Today()) || TodoDialog.IsOpen)
+            Refresh();
+    }
+
+    private TodoStore.Todo? Find(string id)
+    {
+        EnsureToday();
+        return day?.Shown().FirstOrDefault(t => t.Id == id);
+    }
+
+    /// <summary>
+    /// 오늘 할 일로 유우카 카테고리에 적고 그 id 를 돌려준다. 카테고리가 없으면 만든다. due 는 마감 (0 이면 없이), gain · loss 는 유우카가 정한 호감도 폭 (0 이면 기본).
+    /// 똑같은 게 아직 남아 있거나 못 적었으면 null
+    /// </summary>
+    public string? Write(string content, long due, int gain = 0, int loss = 0)
+    {
+        EnsureToday();
+        if (day == null || day.Shown().Any(t => !t.Done && t.DoneOn == null && t.Content.Trim() == content))
+            return null;
+        var category = categories.FirstOrDefault(c => TodoStore.IsYuukaCategory(c.Id));
+        if (category == null)
+        {
+            category = new TodoStore.Category { Id = TodoStore.YuukaCategory, Title = TodoStore.YuukaCategoryTitle };
+            categories.Add(category);
+            SaveCategories();
+        }
+        var todo = store.NewTodo(category, content);
+        todo.DueAt = due;
+        todo.Gain = gain;
+        todo.Loss = loss;
+        todo.Late = day.AllPraised;
+        day.Todos.Add(todo);
+        Render(null);
+        SaveDay();
+        TodoDialog.Reload();
+        return todo.Id;
+    }
+
+    /// <summary>유우카가 체크하거나 푼다 — 유우카가 적어 준 것도 된다. 이미 그 상태거나 없으면 false</summary>
+    public bool Mark(string id, bool done)
+    {
+        if (Find(id) is not { } todo || todo.Done == done || done && todo.DoneOn != null)
+            return false;
+        FlipShown(todo);
+        TodoDialog.Reload();
+        return true;
+    }
+
+    /// <summary>
+    /// 유우카가 아직 안 끝낸 오늘 할 일을 고친다 — 내용이 null 이면 그대로, 마감이 null 이면 그대로 (0 이면 없앤다), 폭이 0 이면 그대로.
+    /// 유우카가 적어 준 일의 마감은 넘긴 뒤엔 못 바꾼다. 되돌리는 일을 돌려주고, 바뀐 게 없으면 null
+    /// </summary>
+    public Action? Edit(string id, string? content, long? due, int gain, int loss)
+    {
+        // 마감이 막 지났으면 미루기 전에 셈부터
+        SettleMissed();
+        if (Find(id) is not { } todo || todo.Done || todo.DoneOn != null)
+            return null;
+        var old = (todo.Content, todo.DueAt, todo.Gain, todo.Loss);
+        var next = old;
+        if (content != null)
+            next.Content = content;
+        if (todo.Liking == 0)
+        {
+            next.DueAt = due ?? old.DueAt;
+            if (next.DueAt == 0)
+                next.Gain = next.Loss = 0;
+            else if (todo.FromYuuka && gain > 0 && loss > 0)
+                (next.Gain, next.Loss) = (gain, loss);
+        }
+        if (next == old || !Rewrite(todo, next.Content, next.DueAt, next.Gain, next.Loss))
+            return null;
+        return () =>
+        {
+            if (Find(id) is not { } now)
+                return;
+            // 그새 마감 셈이 끝났으면 마감과 폭은 그대로 둔다
+            if (now.Liking == 0)
+                Rewrite(now, old.Content, old.DueAt, old.Gain, old.Loss);
+            else
+                Rewrite(now, old.Content, now.DueAt, now.Gain, now.Loss);
+        };
+    }
+
+    private bool Rewrite(TodoStore.Todo todo, string content, long due, int gain, int loss)
+    {
+        todo.Content = content;
+        try
+        {
+            store.EachCopy(day!, todo, (t, _) => (t.DueAt, t.Gain, t.Loss) = (due, gain, loss));
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            ShowWarning("다른 날 기록을 못 고쳤어: " + ex.Message);
+        }
+        Render(null);
+        var saved = SaveDay();
+        TodoDialog.Reload();
+        return saved;
+    }
+
+    /// <summary>유우카가 아직 안 끝낸 오늘 할 일을 뺀다. 되돌리는 일을 돌려주고, 못 뺐으면 null. 목표에서 내려온 건 목표 맵과 이어져 있어서 안 뺀다</summary>
+    public Action? Remove(string id)
+    {
+        SettleMissed();
+        if (Find(id) is not { } todo || todo.Done || todo.DoneOn != null || todo.GoalId != null)
+            return null;
+        var at = day!.Todos.IndexOf(todo);
+        day.Todos.RemoveAt(at);
+        Render(null);
+        var saved = SaveDay();
+        TodoDialog.Reload();
+        if (!saved)
+            return null;
+        return () =>
+        {
+            EnsureToday();
+            if (day == null || day.Todos.Any(t => t.Id == id))
+                return;
+            day.Todos.Insert(Math.Min(at, day.Todos.Count), todo);
+            Render(null);
+            SaveDay();
+            TodoDialog.Reload();
+        };
+    }
+
+    /// <summary>채팅 카드가 가리키는 오늘 할 일. id 를 안 적던 처음 카드(빈 글)면 유우카가 적어 준 것 중 내용이 같은 것</summary>
+    public TodoStore.Todo? Current(string id, string content)
+    {
+        EnsureToday();
+        return day?.Shown().FirstOrDefault(t => id.Length > 0 ? t.Id == id : t.FromYuuka && t.Content == content);
+    }
+
+    /// <summary>방금 적은 것을 도로 뺀다</summary>
+    public void Erase(string id)
+    {
+        if (Find(id) is not { } todo)
+            return;
+        day!.Todos.Remove(todo);
+        Render(null);
+        SaveDay();
+        TodoDialog.Reload();
+    }
+
+    /// <summary>지켜볼 파일을 고르게 한다. 지금 모습은 이미 아는 걸로 치고, 다음 저장부터 본다</summary>
+    public bool PickFile(string id)
+    {
+        if (Find(id) is not { } todo)
+            return false;
+        return PickFile(todo);
+    }
+
+    private bool PickFile(TodoStore.Todo todo)
+    {
+        var chooser = new Microsoft.Win32.OpenFileDialog { Title = "\"" + todo.Content + "\" — 지켜볼 파일 고르기", Filter = "모든 파일|*.*" };
+        if (chooser.ShowDialog(Window.GetWindow(this)) != true)
+            return false;
+        // 고르는 사이 새로 읽혔을 수 있으니 지금 들고 있는 것에 적는다
+        var now = day?.Todos.FirstOrDefault(t => t.Id == todo.Id);
+        if (now == null)
+            return false;
+        now.WatchFile = chooser.FileName;
+        now.WatchSeen = WrittenAt(chooser.FileName);
+        now.WatchAsked = 0;
+        SaveDay();
+        return true;
+    }
+
+    /// <summary>파일을 지켜보는 아직 안 끝낸 오늘 할 일들</summary>
+    public List<TodoStore.Todo> Watched()
+    {
+        EnsureToday();
+        return day?.Shown().Where(t => t.WatchFile != null && !t.Done && t.DoneOn == null).ToList() ?? new List<TodoStore.Todo>();
+    }
+
+    /// <summary>writtenAt 까지 고친 걸 두고 다 했냐고 물었다고 적는다</summary>
+    public void Asked(string id, long writtenAt)
+    {
+        if (Find(id) is not { } todo)
+            return;
+        todo.WatchSeen = writtenAt;
+        todo.WatchAsked = Days.NowMs();
+        SaveDay();
+        TodoDialog.Reload();
+    }
+
+    /// <summary>파일을 마지막으로 고친 때 (epoch ms). 없거나 못 보면 0</summary>
+    public static long WrittenAt(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds() : 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return 0;
+        }
     }
 
     /// <summary>할 일의 카테고리 색 — 이 판에서 칠하는 색 그대로</summary>
@@ -276,12 +561,57 @@ public sealed class TodoPane : FxScroll
     /// <summary>새로 그리거나 저장할 때마다 — 할 일을 따로 띄우는 데(오로라)가 따라 맞추게</summary>
     public void AddOnRender(Action listener) => renderListeners.Add(listener);
 
-    private void OpenTodoRename(FxHBox row, FxLabel text, TodoStore.Todo todo)
+    private void OpenTodoRename(FxVBox words, FxLabel text, TodoStore.Todo todo) =>
+        OpenInstead(words, text, Prompt, todo.Content, content =>
+        {
+            todo.Content = content;
+            text.Text = content;
+            SaveDay();
+            return true;
+        });
+
+    /// <summary>마감 칸을 연다 — 못 읽는 글자면 칸을 그대로 두고 알려준다</summary>
+    private void OpenDue(FxVBox words, FxLabel due, TodoStore.Todo todo) =>
+        OpenInstead(words, due, "마감 (" + TodoDue.Example + ")", todo.DueAt == 0 ? "" : TodoDue.Text(todo.DueAt, DateTime.Now), text =>
+        {
+            if (TodoDue.Parse(text, DateTime.Now) is not { } at)
+            {
+                ShowWarning("마감을 못 읽었거나 이미 지난 때야. 이렇게 적어줘: " + TodoDue.Example);
+                return false;
+            }
+            SetDue(todo, at);
+            return true;
+        });
+
+    /// <summary>마감을 손댈 수 있는지 — 아직 안 끝낸 것만. 유우카가 적어 준 건 못 고친다</summary>
+    private bool CanSetDue(TodoStore.Todo todo) =>
+        day != null && !todo.FromYuuka && !todo.Done && todo.DoneOn == null && todo.Liking == 0
+        && DateOnly.Parse(day.Date) >= TodoStore.Today();
+
+    private void SetDue(TodoStore.Todo todo, long due)
     {
-        var field = InlineField(Prompt);
-        field.Text = todo.Content;
-        FxBox.SetGrow(field, true);
+        if (!CanSetDue(todo))
+            return;
+        try
+        {
+            store.EachCopy(day!, todo, (t, _) => t.DueAt = due);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            ShowWarning("다른 날 기록을 못 고쳤어: " + ex.Message);
+        }
+        SaveDay();
+        Render(null);
+    }
+
+    /// <summary>row 안의 text 자리에 입력칸을 잠깐 놓는다. Enter 면 submit — 거짓을 돌려주면 칸을 그대로 둔다. Esc / 딴 데 누르면 닫기</summary>
+    private void OpenInstead(FxVBox row, FxLabel text, string prompt, string initial, Func<string, bool> submit)
+    {
         var at = row.Children.IndexOf(text);
+        if (at < 0)
+            return;
+        var field = InlineField(prompt);
+        field.Text = initial;
         row.Children.RemoveAt(at);
         row.Children.Insert(at, field);
         var closed = false;
@@ -303,10 +633,9 @@ public sealed class TodoPane : FxScroll
             OnRelease();
         }, content =>
         {
-            todo.Content = content;
-            text.Text = content;
+            if (!submit(content))
+                return;
             Close();
-            SaveDay();
             OnRelease();
         });
         field.LostKeyboardFocus += (_, _) =>
@@ -321,19 +650,39 @@ public sealed class TodoPane : FxScroll
         });
     }
 
-    /// <summary>"카테고리 옮기기" 밑에 지금 카테고리 말고 다른 카테고리를 늘어놓는다 (목표 카테고리는 뺀다)</summary>
+    /// <summary>"카테고리 옮기기" 밑에 지금 카테고리 말고 다른 카테고리를 늘어놓는다 (목표 · 유우카 카테고리는 뺀다). 유우카가 적어 준 건 못 옮긴다</summary>
     private FxMenu MoveMenu(TodoStore.Todo todo)
     {
         var move = new FxMenu("카테고리 옮기기");
         foreach (var category in categories)
         {
-            if (category.Id == todo.CategoryId || TodoStore.IsGoalCategory(category.Id))
+            if (category.Id == todo.CategoryId || TodoStore.IsAutoCategory(category.Id))
                 continue;
             move.Sub.Items.Add(new FxMenuItem(category.Title, () => MoveTodo(todo, category)));
         }
-        move.Disabled = move.Sub.Items.Count == 0;
+        move.Disabled = todo.FromYuuka || move.Sub.Items.Count == 0;
         return move;
     }
+
+    /// <summary>파일을 지켜보게 하거나 그만두는 메뉴</summary>
+    private FxMenuItem WatchItem(TodoStore.Todo todo)
+    {
+        return new FxMenuItem(WatchText(todo), () =>
+        {
+            if (todo.WatchFile == null)
+                PickFile(todo);
+            else
+            {
+                todo.WatchFile = null;
+                todo.WatchSeen = todo.WatchAsked = 0;
+                SaveDay();
+            }
+            Render(null);
+        });
+    }
+
+    private static string WatchText(TodoStore.Todo todo) =>
+        todo.WatchFile == null ? "파일 지켜보기" : "파일 그만 지켜보기 (" + System.IO.Path.GetFileName(todo.WatchFile) + ")";
 
     private void MoveTodo(TodoStore.Todo todo, TodoStore.Category category)
     {
@@ -388,14 +737,28 @@ public sealed class TodoPane : FxScroll
         return null;
     }
 
-    /// <summary>넘어온 할 일은 끝낼 때까지 진한 핑크, 나중 날에 끝낸 걸 그 전 날에서 보면 취소선</summary>
+    /// <summary>늦은 할 일(넘어왔거나 마감을 넘긴 것)은 끝낼 때까지 진한 핑크, 나중 날에 끝낸 걸 그 전 날에서 보면 취소선</summary>
     private void MarkText(FxLabel text, TodoStore.Todo todo)
     {
         Css.Remove(text, OverdueClass, StruckClass);
         if (todo.Struck(day!.Date))
             Css.Add(text, StruckClass);
-        else if (todo.Overdue && !todo.Done)
+        else if (todo.Behind && !todo.Done)
             Css.Add(text, OverdueClass);
+    }
+
+    /// <summary>내용 밑 한 줄 — 마감. 유우카가 적어 준 일이면 셈이 끝나기 전엔 걸린 호감도, 끝난 뒤엔 누구 호감도가 얼마나 움직였는지</summary>
+    private void MarkDue(FxLabel label, TodoStore.Todo todo)
+    {
+        Css.Remove(label, "liking-up", "liking-down");
+        label.Visibility = todo.DueAt == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (todo.DueAt == 0)
+            return;
+        label.Text = "⏰ " + TodoDue.Text(todo.DueAt, DateTime.Now) + (todo.Liking == 0
+            ? !todo.FromYuuka || todo.Done || todo.DoneOn != null ? "" : $" · 호감도 +{TodoDue.Gain(todo)} / -{TodoDue.Loss(todo)}"
+            : " · " + (ChatProfile.Of(todo.LikingWho)?.DisplayName + " 호감도 ").TrimStart() + todo.Liking.ToString("+0;-0"));
+        if (todo.Liking != 0)
+            Css.Add(label, todo.Liking > 0 ? "liking-up" : "liking-down");
     }
 
     /// <summary>＋ 를 누르면 그 카테고리 이름표 바로 밑에 칸이 열린다. Enter 넣기 · Esc / 딴 데 누르면 닫기</summary>
@@ -409,7 +772,7 @@ public sealed class TodoPane : FxScroll
                 return;
             }
         }
-        var field = InlineField(Prompt);
+        var field = InlineField(AddPrompt);
         group.Children.Insert(1, field);
         OnKeys(field, () =>
         {
@@ -418,7 +781,9 @@ public sealed class TodoPane : FxScroll
         }, content =>
         {
             field.Clear();
-            var todo = store.NewTodo(category, content);
+            var (what, due) = TodoDue.Split(content, DateTime.Now);
+            var todo = store.NewTodo(category, what);
+            todo.DueAt = due;
             todo.Late = day!.AllPraised;
             day.Todos.Add(todo);
             group.Add(Row(todo, color));
@@ -527,6 +892,7 @@ public sealed class TodoPane : FxScroll
         Milestone? milestone = null;
         TodoStore.Todo? praised = null;
         var changed = false;
+        var likings = new List<Action>();
         try
         {
             foreach (var todo in day.Shown())
@@ -538,14 +904,16 @@ public sealed class TodoPane : FxScroll
                     continue;
                 store.MarkDone(day, todo, done ? DateOnly.Parse(on) : null);
                 changed = true;
+                if (Settle(todo) is { } liking)
+                    likings.Add(liking);
                 if (todo.Done && MilestoneOf(todo) is { } m)
                 {
                     milestone = m;
                     praised = todo;
                 }
             }
-            if (changed)
-                SaveDay();
+            if (changed && SaveDay())
+                likings.ForEach(liking => liking());
             if (store.MarkGoalPast(goalId, nodeIds, done, today))
                 changed = true;
         }
@@ -561,10 +929,11 @@ public sealed class TodoPane : FxScroll
             OnDone(praised!, milestone.Value);
     }
 
-    private void SaveDay()
+    /// <summary>보이는 날을 저장한다. 못 적었으면 알려주고 false</summary>
+    private bool SaveDay()
     {
         if (day == null)
-            return;
+            return false;
         try
         {
             // 카테고리 이름이 바뀌었으면 오늘 기록에도 새 이름을 적는다
@@ -575,10 +944,12 @@ public sealed class TodoPane : FxScroll
             OnChange();
             foreach (var listener in renderListeners)
                 listener();
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             ShowWarning("할 일을 못 적었어: " + e.Message);
+            return false;
         }
     }
 

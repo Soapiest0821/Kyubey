@@ -79,6 +79,7 @@ internal static class SelfTest
         public string DescribeImage(byte[] jpeg) => "";
         public string ReadPdf(byte[] pdf) => "";
         public string Chat(string? persona, IReadOnlyList<Llm.LlmMessage> turns, Llm.LlmMode mode, bool readLinks = false) => "";
+        public string Pick(string rule, string said) => "";
     }
 
     public static void Run(string reportPath)

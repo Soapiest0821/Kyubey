@@ -16,8 +16,9 @@ public sealed class Settings
 {
     public static string FilePath => Paths.Json("settings.json");
 
+    /// <summary>투명도 배율 — 위젯 바탕이 0.5 (style.css .widget-root) 라, 이 값의 절반이 바탕의 불투명도다. 20% ~ 100%, 기본 90%</summary>
     public const double DefaultOpacity = 1.8;
-    public const double MinOpacity = 0.8;
+    public const double MinOpacity = 0.4;
     public const double MaxOpacity = 2.0;
     /// <summary>그림을 세우는 키</summary>
     public const double MascotHeight = 170;
@@ -33,6 +34,9 @@ public sealed class Settings
 
     /// <summary>Java 판 ChatPane.DEFAULT_TYPING_MS_PER_BYTE</summary>
     public const int DefaultTypingMsPerByte = 50;
+
+    public const string ThinkingMinimal = "minimal";
+    public const string ThinkingLow = "low";
 
     // ── 칸 (Java 판과 같은 이름 · 순서) ──
 
@@ -69,6 +73,8 @@ public sealed class Settings
     [JsonPropertyName("noteSingleClick")] public bool NoteSingleClick { get; set; }
     [JsonPropertyName("typingDelay")] public bool TypingDelay { get; set; } = true;
     [JsonPropertyName("typingMsPerByte")] public int TypingMsPerByte { get; set; } = DefaultTypingMsPerByte;
+    /// <summary>수다 상대가 답하기 전에 얼마나 생각할지 — ThinkingMinimal 또는 ThinkingLow</summary>
+    [JsonPropertyName("chatThinking")] public string ChatThinking { get; set; } = ThinkingMinimal;
     /// <summary>작품(ChatSeries.Id)마다 따로 두는 파트너 기록</summary>
     [JsonPropertyName("bonds")] public Dictionary<string, Bond>? Bonds { get; set; }
 
@@ -106,6 +112,8 @@ public sealed class Settings
         s.MyStatus ??= "";
         s.MyBanner ??= "";
         s.HotkeyOpens ??= HotkeyWidget;
+        if (s.ChatThinking != ThinkingLow)
+            s.ChatThinking = ThinkingMinimal;
         s.WidgetOpacity = ClampOpacity(s.WidgetOpacity);
         if (s.TypingMsPerByte < 0)
             s.TypingMsPerByte = DefaultTypingMsPerByte;

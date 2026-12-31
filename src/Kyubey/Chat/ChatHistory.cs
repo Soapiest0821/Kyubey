@@ -10,6 +10,18 @@ namespace Kyubey.Chat;
 /// </summary>
 public sealed class ChatHistory
 {
+    /// <summary>할 일 카드에 담긴 할 일 하나 — 적을 때의 모습</summary>
+    public sealed class TodoNote
+    {
+        /// <summary>TodoStore.Todo.Id</summary>
+        [JsonPropertyName("id")] public string Id { get; set; } = "";
+        [JsonPropertyName("content")] public string Content { get; set; } = "";
+        /// <summary>마감 (epoch ms). 0 이면 없다</summary>
+        [JsonPropertyName("due")] public long Due { get; set; }
+        [JsonPropertyName("gain")] public int Gain { get; set; }
+        [JsonPropertyName("loss")] public int Loss { get; set; }
+    }
+
     public sealed class Line
     {
         [JsonPropertyName("mine")] public bool Mine { get; set; }
@@ -40,6 +52,10 @@ public sealed class ChatHistory
         [JsonPropertyName("image")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public string? Image { get; set; }
         /// <summary>문서를 보낸 줄이면 그 파일 자리 (ChatFile). 읽은 글은 사진처럼 Caption 에</summary>
         [JsonPropertyName("file")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? File { get; set; }
+        /// <summary>할 일을 적었다고 위젯이 올린 카드인지. 상대가 한 말이 아니라서 상대한테 들려주지도 않는다</summary>
+        [JsonPropertyName("todo")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Todo { get; set; }
+        /// <summary>그 카드의 할 일들 — 누르면 세부사항을 보여준다</summary>
+        [JsonPropertyName("todos")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<TodoNote>? Todos { get; set; }
         /// <summary>사진 · 문서를 읽은 글. null 이면 아직 안 읽음, 빈 글이면 읽었는데 설명을 못 얻음</summary>
         [JsonPropertyName("caption")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Caption { get; set; }
         /// <summary>상대가 웹에서 찾아 보낸 사진이면 찾을 때 쓴 조건</summary>
@@ -77,6 +93,7 @@ public sealed class ChatHistory
                 continue;
             if (line.At <= 0)
                 line.At = Days.NowMs();
+            TodoBubble.Upgrade(line);
             lines.Add(line);
         }
         return lines;

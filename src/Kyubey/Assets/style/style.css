@@ -187,7 +187,7 @@
 }
 
 .dialog-root {
-  -fx-background-color: rgba(255, 181, 217, 0.5);
+  -fx-background-color: rgba(255, 181, 217, 0.9);
   -fx-background-radius: 20;
   -fx-border-radius: 20;
   -fx-border-color: rgba(255, 255, 255, 0.2);
@@ -196,7 +196,7 @@
 
 /* 파일을 끌고 오는 동안 창 테두리가 또렷해진다 */
 .dialog-root-drop {
-  -fx-background-color: rgba(255, 181, 217, 0.72);
+  -fx-background-color: rgba(255, 181, 217, 0.95);
   -fx-border-color: #ff69a0;
   -fx-border-width: 2;
 }
@@ -993,7 +993,7 @@
 /* ── 경고 창 (Notice) ── */
 .notice-root {
   /* 등록 창보다 살짝 진하게 — 뒤에 깔린 창이랑 겹쳐 떠도 구분되게 */
-  -fx-background-color: rgba(255, 181, 217, 0.92);
+  -fx-background-color: rgba(255, 181, 217, 0.96);
   -fx-border-color: rgba(255, 105, 160, 0.7);
   -fx-effect: dropshadow(gaussian, rgba(122, 85, 102, 0.35), 18, 0, 0, 6);
 }
@@ -1090,6 +1090,62 @@
 
 .chat-theirs .chat-text {
   -fx-fill: white;
+}
+
+/* 상대가 건넨 파일 · 할 일 — 상대 말풍선보다 연하게 */
+.chat-theirs.chat-card {
+  -fx-background-color: #ffe3ef;
+  -fx-border-color: rgba(255, 105, 160, 0.45);
+  -fx-border-radius: 14;
+  -fx-border-width: 1;
+  -fx-text-fill: #4a2c3a;
+}
+
+.chat-theirs.chat-card .chat-text {
+  -fx-fill: #4a2c3a;
+}
+
+/* 누를 수 있는 말풍선(파일 · 할 일)에 마우스를 올리면 */
+.chat-theirs.chat-card:hover {
+  -fx-background-color: #ffd2e6;
+}
+
+.chat-mine.chat-card:hover {
+  -fx-background-color: #fff0f6;
+}
+
+.chat-card-title {
+  -fx-text-fill: #c2557f;
+  -fx-font-size: 12px;
+  -fx-font-weight: bold;
+}
+
+/* 할 일 카드를 누르면 뜨는 창에서 할 일 하나 — 할 일 창의 한 주 줄(.todo-week)과 같은 바탕 */
+.chat-card-detail {
+  -fx-background-color: rgba(255, 255, 255, 0.75);
+  -fx-background-radius: 12;
+  -fx-padding: 12 14 12 14;
+}
+
+.chat-card-detail .chat-card-title {
+  -fx-font-size: 14px;
+}
+
+.chat-card-detail .chat-text {
+  -fx-fill: #4a2c3a;
+  -fx-font-size: 13px;
+}
+
+/* 창 속 호감도 — 하트까지 테마 색 한 가지로 */
+.chat-card-liking {
+  -fx-text-fill: #c2557f;
+  -fx-font-size: 13px;
+  -fx-font-weight: bold;
+}
+
+.chat-card-key {
+  -fx-text-fill: #7a5566;
+  -fx-font-size: 12px;
 }
 
 /* 비밀 쪽지 — 접힌 채로 오는 마도카 말. 눌러야 열린다 (SecretNote) */
@@ -1409,6 +1465,20 @@
 
 .todo-text-struck .text {
   -fx-strikethrough: true;
+}
+
+/* 할 일 밑의 마감 · 호감도 한 줄 */
+.todo-due {
+  -fx-text-fill: #7a5566;
+  -fx-font-size: 11px;
+}
+
+.todo-due.liking-up {
+  -fx-text-fill: #c2557f;
+}
+
+.todo-due.liking-down {
+  -fx-text-fill: #6f7f9b;
 }
 
 .todo-input {

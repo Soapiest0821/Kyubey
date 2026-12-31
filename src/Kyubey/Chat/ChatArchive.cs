@@ -45,6 +45,7 @@ public sealed class ChatArchive
         {
             var lines = new ChatHistory(file).Load();
             if (lines.Count > 0)
+                lines.ForEach(TodoBubble.Upgrade);
                 output.Add(new Entry(file, lines, JsonFiles.Read<Affection.Snapshot>(AffectionFile(file))));
         }
         return output;

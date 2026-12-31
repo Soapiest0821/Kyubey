@@ -22,6 +22,15 @@ public sealed partial class TodoStore
     public static bool IsGoalCategory(string? categoryId) =>
         categoryId != null && (categoryId == GoalCategory || categoryId.StartsWith(GoalCategory + "-"));
 
+    /// <summary>유우카가 말을 듣고 적어 준 할 일이 모이는 카테고리 id. 이름은 바꿀 수 있으니 늘 id 로 가린다</summary>
+    public const string YuukaCategory = "yuuka";
+    public const string YuukaCategoryTitle = "유우카";
+
+    public static bool IsYuukaCategory(string? categoryId) => categoryId == YuukaCategory;
+
+    /// <summary>할 일이 저절로 들어오는 카테고리 — 비면 숨기고, 손으로 옮겨 넣지 못한다</summary>
+    public static bool IsAutoCategory(string? categoryId) => IsGoalCategory(categoryId) || IsYuukaCategory(categoryId);
+
     public sealed class Category
     {
         [JsonPropertyName("id")] public string Id { get; set; } = "";
@@ -47,8 +56,30 @@ public sealed partial class TodoStore
         [JsonPropertyName("praised")] public bool Praised { get; set; }
         [JsonPropertyName("goalId")] public string? GoalId { get; set; }
         [JsonPropertyName("goalNode")] public string? GoalNode { get; set; }
+        /// <summary>고쳐지는지 지켜볼 파일. 저장이 멎으면 유우카가 다 했는지 묻는다</summary>
+        [JsonPropertyName("watchFile")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? WatchFile { get; set; }
+        /// <summary>그 파일의 여기까지 고친 건 이미 안다 (epoch ms)</summary>
+        [JsonPropertyName("watchSeen")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long WatchSeen { get; set; }
+        /// <summary>마지막으로 다 했냐고 물은 때 (epoch ms)</summary>
+        [JsonPropertyName("watchAsked")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long WatchAsked { get; set; }
+
+        /// <summary>마감 (epoch ms). 0 이면 없다</summary>
+        [JsonPropertyName("dueAt")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public long DueAt { get; set; }
+        /// <summary>유우카가 정한, 마감을 지키면 오를 만큼과 넘기면 깎일 만큼. 0 이면 기본 (TodoDue.Gain · Loss 로 읽는다)</summary>
+        [JsonPropertyName("gain")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Gain { get; set; }
+        [JsonPropertyName("loss")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Loss { get; set; }
+        /// <summary>마감을 지키거나 넘겨서 움직인 호감도. 0 이면 아직</summary>
+        [JsonPropertyName("liking")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Liking { get; set; }
+        /// <summary>그 호감도가 움직인 상대 id (ChatProfile.Id)</summary>
+        [JsonPropertyName("likingWho")][JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? LikingWho { get; set; }
+
+        /// <summary>유우카가 적어 준 것 — 체크는 유우카만 한다</summary>
+        [JsonIgnore] public bool FromYuuka => IsYuukaCategory(CategoryId);
 
         [JsonIgnore] public bool Overdue => !string.IsNullOrEmpty(OverdueSince);
+
+        /// <summary>늦었는지 — 마감이 있으면 마감을 넘겼을 때, 없으면 전날에서 넘어왔을 때</summary>
+        [JsonIgnore] public bool Behind => DueAt > 0 ? Days.NowMs() > DueAt : Overdue;
 
         /// <summary>date 날 기록에서 취소선 — 밀려서 나중 날에 끝낸 것</summary>
         public bool Struck(string date) => DoneOn != null && string.CompareOrdinal(date, DoneOn) < 0;
@@ -60,6 +91,8 @@ public sealed partial class TodoStore
         {
             Id = Id, CategoryId = CategoryId, Category = Category, Content = Content,
             GoalId = GoalId, GoalNode = GoalNode, OverdueSince = overdueSince,
+            WatchFile = WatchFile, WatchSeen = WatchSeen, WatchAsked = WatchAsked,
+            DueAt = DueAt, Gain = Gain, Loss = Loss, Liking = Liking, LikingWho = LikingWho,
         };
     }
 
@@ -155,9 +188,15 @@ public sealed partial class TodoStore
     public void MarkDone(Day current, Todo todo, DateOnly? doneOn)
     {
         var on = doneOn is { } d ? Days.Iso(d) : null;
+        EachCopy(current, todo, (t, date) => Stamp(t, date, on));
+    }
+
+    /// <summary>todo 와 다른 날의 사본들을 똑같이 고친다. 다른 날 파일은 여기서 저장하고, current 는 고치기만 한다. change 는 사본과 그 날짜를 받는다</summary>
+    public void EachCopy(Day current, Todo todo, Action<Todo, string> change)
+    {
         var origin = DateOnly.Parse(todo.Overdue ? todo.OverdueSince! : current.Date);
         foreach (var t in current.Todos.Where(t => t.Id == todo.Id))
-            Stamp(t, current.Date, on);
+            change(t, current.Date);
         foreach (var date in DaysWritten())
         {
             if (date < origin || Days.Iso(date) == current.Date)
@@ -166,7 +205,7 @@ public sealed partial class TodoStore
             var changed = false;
             foreach (var t in day.Todos.Where(t => t.Id == todo.Id))
             {
-                Stamp(t, day.Date, on);
+                change(t, day.Date);
                 changed = true;
             }
             if (changed)

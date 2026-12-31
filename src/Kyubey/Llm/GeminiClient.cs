@@ -12,7 +12,7 @@ namespace Kyubey.Llm;
 /// Gemini API 클라이언트 (Java 판 GeminiClient 그대로). Google 에 바로 보내거나 BAZE 게이트웨이를 거친다.
 ///
 /// 키는 .env 의 WIZ_1, WIZ_2 … (BAZE 면 BAZE_1 …) 를 번호순으로 모아서 돌려 쓴다. 어느 쪽인지는 GEMINI_PROVIDER.
-/// 모델은 GEMINI_MODEL, 빠른 모드는 GEMINI_FAST_MODEL (없으면 같은 모델에 thinkingLevel=low).
+/// 모델은 GEMINI_MODEL, 빠른 모드는 GEMINI_FAST_MODEL (없으면 같은 모델에 thinkingLevel=low · minimal).
 /// </summary>
 public sealed partial class GeminiClient : ILlmClient
 {
@@ -201,12 +201,46 @@ public sealed partial class GeminiClient : ILlmClient
         }
     }
 
-    public string ModelName(LlmMode mode) => mode == LlmMode.Fast ? fastModel : normalModel;
+    public string ModelName(LlmMode mode) => mode == LlmMode.Normal ? normalModel : fastModel;
 
     public string Ask(string prompt, LlmMode mode) => Converse(SystemHint, new[] { new LlmMessage(true, prompt) }, mode, false);
 
     public string Chat(string? persona, IReadOnlyList<LlmMessage> turns, LlmMode mode, bool readLinks = false) =>
         Converse(FirstNonBlank(persona, SystemHint)!, turns, mode, readLinks);
+
+    private const int PickMaxTokens = 64;
+
+    public string Pick(string rule, string said)
+    {
+        if (!IsReady)
+            throw new LlmException(UnavailableReason);
+        var sent = Post(PickBody(rule, said, true), LlmMode.Minimal);
+        if (sent.Response is { Status: 400 } r && r.Body.Contains("thinking"))
+            sent = Post(PickBody(rule, said, false), LlmMode.Minimal);
+        if (sent.Response is not { Status: 200 })
+            throw Failed(sent, LlmMode.Minimal);
+        return ExtractText(sent.Response.Body);
+    }
+
+    private static string PickBody(string rule, string said, bool minimal)
+    {
+        var config = new JsonObject { ["temperature"] = 0 };
+        if (minimal)
+        {
+            config["maxOutputTokens"] = PickMaxTokens;
+            config["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = "minimal" };
+        }
+        return new JsonObject
+        {
+            ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = rule }) },
+            ["contents"] = new JsonArray(new JsonObject
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(new JsonObject { ["text"] = said }),
+            }),
+            ["generationConfig"] = config,
+        }.ToJsonString();
+    }
 
     public string Ocr(byte[] png)
     {
@@ -352,22 +386,23 @@ public sealed partial class GeminiClient : ILlmClient
 
     private string Send(string system, IReadOnlyList<LlmMessage> turns, bool rephrase, LlmMode mode, bool urlContext)
     {
-        var lowThinking = mode == LlmMode.Fast;
-        var sent = Post(Body(system, turns, rephrase, lowThinking, urlContext), mode);
+        var thinking = mode switch { LlmMode.Minimal => "minimal", LlmMode.Fast => "low", _ => null };
+        var sent = Post(Body(system, turns, rephrase, thinking, urlContext), mode);
         if (sent.Response == null)
             throw Failed(sent, mode);
 
-        if (lowThinking && sent.Response.Status == 400 && sent.Response.Body.Contains("thinking"))
+        // minimal 이나 low 를 모르는 모델이면 한 단계씩 물러난다
+        while (thinking != null && sent.Response.Status == 400 && sent.Response.Body.Contains("thinking"))
         {
-            lowThinking = false;
-            sent = Post(Body(system, turns, rephrase, false, urlContext), mode);
+            thinking = thinking == "minimal" ? "low" : null;
+            sent = Post(Body(system, turns, rephrase, thinking, urlContext), mode);
             if (sent.Response == null)
                 throw Failed(sent, mode);
         }
 
         if (urlContext && sent.Response.Status == 400 && (sent.Response.Body.Contains("url_context") || sent.Response.Body.Contains("tool")))
         {
-            sent = Post(Body(system, turns, rephrase, lowThinking, false), mode);
+            sent = Post(Body(system, turns, rephrase, thinking, false), mode);
             if (sent.Response == null)
                 throw Failed(sent, mode);
         }
@@ -517,7 +552,7 @@ public sealed partial class GeminiClient : ILlmClient
         return false;
     }
 
-    private static string Body(string system, IReadOnlyList<LlmMessage> turns, bool rephrase, bool lowThinking, bool urlContext)
+    private static string Body(string system, IReadOnlyList<LlmMessage> turns, bool rephrase, string? thinking, bool urlContext)
     {
         var merged = Merge(turns);
         if (merged.Count == 0)
@@ -551,8 +586,8 @@ public sealed partial class GeminiClient : ILlmClient
         var config = new JsonObject();
         if (rephrase)
             config["temperature"] = 1.3;
-        if (lowThinking)
-            config["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = "low" };
+        if (thinking != null)
+            config["thinkingConfig"] = new JsonObject { ["thinkingLevel"] = thinking };
         if (config.Count > 0)
             root["generationConfig"] = config;
         return root.ToJsonString();

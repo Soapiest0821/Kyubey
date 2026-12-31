@@ -20,6 +20,12 @@ public class FxStage : Window
     /// <summary>Esc 를 눌렀을 때 (CancelButton 이 없으면). 안 주면 닫는다. false 면 Esc 를 안 먹는다</summary>
     public Func<bool>? OnEscape { get; set; }
 
+    private static readonly List<FxStage> modals = new();
+
+    /// <summary>지금 닫히기를 기다리는 맨 위 대화 상자. 떠 있는 동안 딴 창은 키도 포커스도 안 받는다</summary>
+    public static FxStage? Modal => modals.LastOrDefault(m => m.IsVisible);
+
+    private bool Blocked => Modal is { } modal && modal != this;
 
     public FxStage()
     {
@@ -37,6 +43,25 @@ public class FxStage : Window
         Foreground = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33));
         ApplySheet();
         KeyDown += OnKey;
+        // 대화 상자 뒤 창이 키를 쥐고 있으면 Esc 에 그 창만 숨고 대화 상자가 덩그러니 남는다 — 대화 상자로 넘긴다
+        PreviewKeyDown += (_, e) =>
+        {
+            if (!Blocked || Modal is not { } modal)
+                return;
+            e.Handled = true;
+            modal.Activate();
+            if (e.Key == Key.Escape)
+                modal.PressEscape();
+        };
+        PreviewGotKeyboardFocus += (_, e) => e.Handled |= Blocked;
+    }
+
+    /// <summary>닫히면서 뒤 창으로 포커스가 돌아가니, 그 전에 막던 걸 푼다</summary>
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!e.Cancel)
+            modals.Remove(this);
     }
 
     /// <summary>테마 · 투명도 · 글꼴을 바꿨으면 다시 건다</summary>
@@ -77,7 +102,15 @@ public class FxStage : Window
         WindowStartupLocation = Owner != null ? WindowStartupLocation.Manual : WindowStartupLocation.CenterScreen;
         if (Owner != null)
             Loaded += (_, _) => CenterOn(Owner);
-        ShowDialog();
+        modals.Add(this);
+        try
+        {
+            ShowDialog();
+        }
+        finally
+        {
+            modals.Remove(this);
+        }
     }
 
     /// <summary>띄운 쪽 창 한가운데로. 주인 창이 화면을 덮고 있으면(전체화면) 그 화면 가운데</summary>
@@ -103,19 +136,21 @@ public class FxStage : Window
     {
         if (e.Handled || e.Key != Key.Escape)
             return;
+        e.Handled = PressEscape();
+    }
+
+    /// <summary>Esc 를 먹었으면 true</summary>
+    private bool PressEscape()
+    {
         if (FindButton(b => b.IsCancel) is { } cancel)
         {
-            e.Handled = true;
             cancel.Fire();
-            return;
+            return true;
         }
         if (OnEscape != null)
-        {
-            e.Handled = OnEscape();
-            return;
-        }
-        e.Handled = true;
+            return OnEscape();
         Close();
+        return true;
     }
 
     private void OnKey(object sender, KeyEventArgs e)

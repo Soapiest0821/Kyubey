@@ -114,7 +114,7 @@ public sealed class AuroraTodos : Canvas
             Text.Text = todo.Content;
             var now = IsDone(todo);
             Css.Remove(Text, "todo-text-overdue");
-            if (todo.Overdue && !now)
+            if (todo.Behind && !now)
                 Css.Add(Text, "todo-text-overdue");
             Css.SetInline(Node, "-fx-border-color: " + owner.pane.ColorOf(todo) + ";");
             Clover.Set(now);
@@ -215,7 +215,7 @@ public sealed class AuroraTodos : Canvas
 
         public double OverdueFactor()
         {
-            if (Done || !Todo.Overdue)
+            if (Done || !Todo.Behind)
                 return 1;
             if (!DateOnly.TryParse(Todo.OverdueSince, out var since))
                 return 1 + OverdueStep;

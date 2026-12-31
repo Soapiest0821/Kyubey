@@ -281,6 +281,15 @@ public sealed partial class ChatPane : Grid
     private WebPicture.Found? pictureNext;
     /// <summary>말풍선을 다 올린 뒤에 올릴 서류</summary>
     private ChatFile.Taken? paperNext;
+    /// <summary>하던 말을 다 하고 나서 올릴 할 일 카드</summary>
+    private TodoCard? cardNext;
+
+    /// <summary>채팅에 올릴 할 일 카드. Line 은 올린 뒤의 그 줄</summary>
+    private sealed class TodoCard(List<ChatHistory.TodoNote> todos)
+    {
+        public List<ChatHistory.TodoNote> Todos { get; } = todos;
+        public ChatHistory.Line? Line { get; set; }
+    }
     private bool greeted;
     private int unread;
     private int era;
@@ -297,14 +306,39 @@ public sealed partial class ChatPane : Grid
     private long silenceRolledTo;
     private bool silenceCaughtUp;
     private readonly DispatcherTimer silenceClock = new() { Interval = TimeSpan.FromMinutes(1) };
-    private Func<List<TodoLine>> todoItems = () => new List<TodoLine>();
+    private TodoDesk desk = new();
+    private Func<List<TodoLine>> todoItems => desk.Items;
+    /// <summary>끝냈다는 말이 있나 여기까지 봤다 (내 말의 At)</summary>
+    private long todoCheckedAt;
+    /// <summary>방금 말을 듣고 체크한 것 — 다음 답에서 알아봐 주게</summary>
+    private readonly List<string> justDone = new();
+    private readonly FxHBox todoBar = new(6);
+    /// <summary>답하기 전에 얼마나 생각할지 (Settings.ChatThinking)</summary>
+    private LlmMode replyMode = LlmMode.Minimal;
     private Action<string> onMadoka = _ => { };
     private long blurAt;
     /// <summary>말풍선 폭 — 대화 칸 폭의 70%. 대화 칸 폭이 바뀌면 그려둔 말풍선들도 따라간다</summary>
     private readonly List<FrameworkElement> sized = new();
 
-    /// <summary>오늘 할 일 하나. Content 는 적은 글 그대로, Line 은 상대한테 보여줄 한 줄</summary>
-    public sealed record TodoLine(string Content, string Line);
+    /// <summary>오늘 할 일 하나. Content 는 적은 글 그대로, Line 은 상대한테 보여줄 한 줄, Open 은 아직 안 끝낸 것, Note 는 고칠 때 알아야 할 것</summary>
+    public sealed record TodoLine(string Id, string Content, string Line, bool Open, string Note = "");
+
+    /// <summary>오늘 할 일을 보고 고치는 손 — 실제로는 TodoPane 이 한다</summary>
+    public sealed class TodoDesk
+    {
+        public Func<List<TodoLine>> Items { get; init; } = () => new List<TodoLine>();
+        /// <summary>내용 · 마감 · 호감도 폭대로 새로 적고 그 id. 이미 있거나 못 적었으면 null</summary>
+        public Func<ChatTodo.Written, string?> Write { get; init; } = _ => null;
+        /// <summary>체크하거나 푼다. 바뀐 게 없으면 false</summary>
+        public Func<string, bool, bool> Mark { get; init; } = (_, _) => false;
+        /// <summary>오늘 할 일 하나의 지금 모습. 오늘 목록에 없으면 null</summary>
+        public Func<ChatHistory.TodoNote, ChatHistory.TodoNote?> Find { get; init; } = _ => null;
+        public Action<string> Erase { get; init; } = _ => { };
+        /// <summary>고치거나 뺀다. 되돌리는 일을 돌려주고, 바뀐 게 없으면 null</summary>
+        public Func<string, ChatTodo.Edited, Action?> Edit { get; init; } = (_, _) => null;
+        /// <summary>지켜볼 파일을 고르게 한다</summary>
+        public Func<string, bool> PickFile { get; init; } = _ => false;
+    }
 
     public ChatPane(ILlmClient llm, ChatProfile profile, BasePrompt basePrompt, Action onExit, Action<int> onUnread)
     {
@@ -408,7 +442,10 @@ public sealed partial class ChatPane : Grid
         Css.Add(noteBar, "chat-reply-bar");
         noteBar.Alignment = Pos.CenterLeft;
         SetNoteNext(false);
-        var bottom = new FxVBox(replyBar, noteBar, attachBar, inputRow);
+        Css.Add(todoBar, "chat-reply-bar");
+        todoBar.Alignment = Pos.CenterLeft;
+        HideTodoBar();
+        var bottom = new FxVBox(todoBar, replyBar, noteBar, attachBar, inputRow);
 
         // 탐색기나 브라우저에서 끌어다 놓은 그림 · 문서
         AllowDrop = true;
@@ -615,7 +652,7 @@ public sealed partial class ChatPane : Grid
         writingStatus = true;
         try
         {
-            var raw = await Task.Run(() => llm.Chat(persona, new[] { new LlmMessage(true, ask) }, LlmMode.Fast));
+            var raw = await Task.Run(() => llm.Chat(persona, new[] { new LlmMessage(true, ask) }, replyMode));
             var written = StatusLine(raw);
             if (written.Length == 0)
                 return;
@@ -647,7 +684,7 @@ public sealed partial class ChatPane : Grid
         for (var i = lines.Count - 1; i >= 0 && recent.Count < StatusRecent; i--)
         {
             var line = lines[i];
-            if (!line.Hidden && !line.Note)
+            if (!line.Hidden && !line.Note && !line.Todo)
                 recent.Insert(0, (line.Mine ? "상대" : Nickname) + ": " + line.Text);
         }
         if (recent.Count > 0)
@@ -855,6 +892,14 @@ public sealed partial class ChatPane : Grid
 
     public int Liking => liking;
 
+    /// <summary>말 말고 다른 일(할 일 마감)로 호감도를 움직인다</summary>
+    public void ShiftLiking(int delta, string reason)
+    {
+        liking += delta;
+        affection.ChangeTo(liking, delta, reason);
+        ShowLikingLabel();
+    }
+
     public void ResetLiking()
     {
         liking = 0;
@@ -878,6 +923,8 @@ public sealed partial class ChatPane : Grid
             SetNoteNext(false);
         Render();
     }
+
+    public void SetThinking(string level) => replyMode = level == Settings.ThinkingLow ? LlmMode.Fast : LlmMode.Minimal;
 
     public void SetTypingDelay(bool on, int msPerByte)
     {
@@ -993,7 +1040,7 @@ public sealed partial class ChatPane : Grid
         queued = false;
     }
 
-    public void SetTodoSource(Func<List<TodoLine>>? source) => todoItems = source ?? (() => new List<TodoLine>());
+    public void SetTodoDesk(TodoDesk hands) => desk = hands;
 
     public void SetOnMadoka(Action<string> listener) => onMadoka = listener;
 
@@ -1131,6 +1178,7 @@ public sealed partial class ChatPane : Grid
 
         NoteInput();
         input.Clear();
+        HideTodoBar();
         if (picture)
             AddImageLine();
         if (document != null)
@@ -1255,7 +1303,7 @@ public sealed partial class ChatPane : Grid
                 var snapshot = Recent();
                 snapshot.Add(new LlmMessage(true, WaitAckGuide));
                 var persona = Persona();
-                raw = await Task.Run(() => llm.Chat(persona, snapshot, LlmMode.Fast));
+                raw = await Task.Run(() => llm.Chat(persona, snapshot, replyMode));
             }
             await pause;
         }
@@ -1275,7 +1323,7 @@ public sealed partial class ChatPane : Grid
     private string WrittenAck()
     {
         var all = profile.WaitAcks(liking < 0 || affection.WaryNow(Days.NowMs()) > 0);
-        var last = lines.FindLast(l => !l.Mine)?.Text;
+        var last = lines.FindLast(l => !l.Mine && !l.Todo)?.Text;
         var fresh = all.Where(a => a != last && a != lastAck).ToList();
         return lastAck = fresh[Random.Shared.Next(fresh.Count)];
     }
@@ -1435,7 +1483,7 @@ public sealed partial class ChatPane : Grid
     /// <summary>최근 몇 줄과 접어둔 기억을 넘기고 답을 기다린다. 끼어든 말이 있으면 첫 말풍선을 그 말에 대한 답장으로</summary>
     private void Ask()
     {
-        if (lines.Count == 0 || DescribeFirst())
+        if (lines.Count == 0 || DescribeFirst() || FinishTodosFirst())
             return;
         ChatHistory.Line? target = null;
         for (var i = lines.Count - 1; i >= 0; i--)
@@ -1448,8 +1496,209 @@ public sealed partial class ChatPane : Grid
             }
         }
         Request(Recent(), 0, false, null, target, WebPicture.Asked(Unanswered(), RecentTalk()), false,
-            ChatPaper.Asked(lines, profile));
+            ChatPaper.Asked(lines, profile), profile.KeepsTodos && ChatTodo.MayWrite(Unanswered(), SaidBefore()));
     }
+
+    // ── 말 듣고 할 일 적기 · 체크하기 (ChatTodo) ──
+
+    /// <summary>체크할 것을 묻느라 답을 이보다 오래 붙들지는 않는다</summary>
+    private const int FinishWaitMs = 5000;
+
+    /// <summary>아직 답 못 받은 내 말 바로 앞에 상대가 한 말. 오늘 한 게 아니면 빈 글</summary>
+    private string SaidBefore()
+    {
+        var i = lines.Count - 1;
+        while (i >= 0 && lines[i].Mine)
+            i--;
+        var parts = new List<string>();
+        for (; i >= 0 && !lines[i].Mine && parts.Count < 3; i--)
+            if (lines[i].Image == null && lines[i].File == null && !lines[i].Todo && lines[i].At >= Days.DayStart(0))
+                parts.Insert(0, lines[i].Text);
+        return string.Join(" ", parts);
+    }
+
+    /// <summary>
+    /// 새로 한 말에 할 일을 끝냈다는 말이 있을 수 있으면 그것부터 가려 체크하고 true. 다 하면 Ask 로 돌아와 답을 받는다 —
+    /// 체크한 걸 상대가 알고 답하게
+    /// </summary>
+    private bool FinishTodosFirst()
+    {
+        if (!profile.KeepsTodos || asking || !llm.IsReady)
+            return false;
+        var since = Math.Max(todoCheckedAt, Days.DayStart(0) - 1);
+        var fresh = new List<string>();
+        for (var i = lines.Count - 1; i >= 0 && lines[i].Mine && lines[i].At > since; i--)
+            if (lines[i].Image == null && lines[i].File == null && !lines[i].Hidden)
+                fresh.Insert(0, lines[i].Text);
+        if (fresh.Count == 0)
+            return false;
+        todoCheckedAt = lines[^1].At;
+        var said = string.Join("\n", fresh);
+        var before = SaidBefore();
+        if (!ChatTodo.MayFinish(said, before))
+            return false;
+        var open = todoItems().Where(t => t.Open).ToList();
+        if (open.Count == 0)
+            return false;
+        asking = true;
+        FinishTodos(open, said, before, era);
+        return true;
+    }
+
+    private async void FinishTodos(List<TodoLine> open, string said, string before, int startedIn)
+    {
+        var picked = Task.Run(() =>
+        {
+            try
+            {
+                return ChatTodo.Finished(llm, open.Select(t => t.Content).ToList(), said, before);
+            }
+            catch (LlmException e)
+            {
+                System.Diagnostics.Debug.WriteLine("[chat] 끝낸 할 일 가리기 실패: " + e.Message);
+                return new List<int>();
+            }
+        });
+        await Task.WhenAny(picked, Task.Delay(FinishWaitMs));
+        if (startedIn != era)
+            return;
+        if (picked.IsCompletedSuccessfully)
+        {
+            // asking 인 채로 체크해서, 할 일 칭찬이 따로 끼어들지 않고 이어질 답에서 한 번에 알아봐 주게 한다
+            var done = picked.Result.Select(i => open[i]).Where(t => desk.Mark(t.Id, true)).ToList();
+            if (done.Count > 0)
+            {
+                justDone.AddRange(done.Select(t => t.Content));
+                ShowTodoBar("✅ " + string.Join(", ", done.Select(t => t.Content)) + " 완료", ("되돌리기", () =>
+                {
+                    foreach (var todo in done)
+                    {
+                        desk.Mark(todo.Id, false);
+                        justDone.Remove(todo.Content);
+                    }
+                }));
+            }
+        }
+        asking = false;
+        queued = false;
+        pending = true;
+        AskWhenQuiet();
+    }
+
+    /// <summary>이번 말이 고치거나 빼 달라는 것일 수 있으면 안 끝낸 오늘 할 일들, 아니면 빈 목록</summary>
+    private List<TodoLine> EditableTodos()
+    {
+        var open = todoItems().Where(t => t.Open).ToList();
+        return ChatTodo.MayEdit(Unanswered(), SaidBefore(), text => open.Any(t => Stems(t.Content).Any(text.Contains)))
+            ? open : new List<TodoLine>();
+    }
+
+    /// <summary>답에 달린 표시대로 할 일을 적고 고치고 빼고, 표시를 뗀 답을 돌려준다. editable 은 물을 때 보여준 목록. fallback 은 표시만 왔을 때 대신할 말</summary>
+    private string? WriteTodos(string? raw, bool asked, List<TodoLine> editable, out string? fallback)
+    {
+        var edits = new List<ChatTodo.Edited>();
+        cardNext = null;
+        raw = ChatTodo.TakeEdits(raw, editable.Count, edits);
+        var undo = new List<Action>();
+        var notes = new List<string>();
+        foreach (var edit in edits)
+        {
+            if (desk.Edit(editable[edit.Index].Id, edit) is not { } back)
+                continue;
+            undo.Add(back);
+            // 부탁한 대로 다 바뀌진 않았을 수 있으니 (넘긴 마감 등) 고친 뒤의 것을 읽어 보여준다
+            var was = editable[edit.Index];
+            var now = todoItems().Find(t => t.Id == was.Id) ?? was;
+            notes.Add(edit.Drop ? "🗑 " + was.Content + " 뺌" : "✏ " + now.Line.Replace("[ ] ", "") + " 고침");
+        }
+        if (edits.Count > undo.Count)
+            notes.Add("⚠ " + (edits.Count - undo.Count) + "개는 못 바꿨어");
+        var wanted = new List<ChatTodo.Written>();
+        var text = ChatTodo.Take(raw, asked, wanted);
+        fallback = undo.Count > 0 ? "바꿔뒀어요, 선생님." : wanted.Count > 0 ? "적어뒀어요, 선생님." : edits.Count > 0 ? "그건 못 바꿔요, 선생님." : null;
+        var written = wanted.Select(w => (w.Content, w.Due, w.Watch, w.Gain, w.Loss, Id: desk.Write(w))).Where(w => w.Id != null).ToList();
+        if (written.Count == 0 && notes.Count == 0)
+            return text;
+        var card = written.Count == 0 ? null : new TodoCard(written
+            .Select(w => new ChatHistory.TodoNote { Id = w.Id!, Content = w.Content, Due = w.Due, Gain = w.Gain, Loss = w.Loss })
+            .Select(n => desk.Find(n) ?? n).ToList());
+        cardNext = card;
+        var actions = new List<(string, Action)>();
+        if (written.Find(w => w.Watch) is { Id: { } file })
+            actions.Add(("지켜볼 파일 고르기", () => desk.PickFile(file)));
+        if (undo.Count + written.Count > 0)
+            actions.Add((undo.Count > 0 ? "되돌리기" : "빼기", () =>
+            {
+                written.ForEach(w => desk.Erase(w.Id!));
+                DropCard(card);
+                // 뺀 것들이 제자리로 가게 거꾸로
+                for (var i = undo.Count - 1; i >= 0; i--)
+                    undo[i]();
+            }));
+        if (written.Count > 0)
+            notes.Add("📝 " + string.Join(", ", written.Select(w =>
+            w.Content + (w.Due > 0 ? " (마감 " + Todo.TodoDue.Text(w.Due, DateTime.Now)
+                + (w.Gain > 0 ? $", 호감도 +{w.Gain} / -{w.Loss}" : "") + ")" : ""))) + " 적어둠");
+        ShowTodoBar(string.Join(" · ", notes), actions.ToArray());
+        return text;
+    }
+
+    /// <summary>적은 걸 도로 뺐으면 카드도 거둔다 — 아직 안 올렸으면 안 올린다</summary>
+    private void DropCard(TodoCard? card)
+    {
+        if (card == null)
+            return;
+        if (cardNext == card)
+            cardNext = null;
+        if (card.Line == null || !lines.Remove(card.Line))
+            return;
+        if (replyTo == card.Line)
+            CancelReply();
+        store.Save(lines);
+        Render();
+    }
+
+    /// <summary>지켜보던 파일의 저장이 멎었을 때 다 했는지 묻는다 (정해둔 말이라 LLM 을 안 부른다). 지금 끼어들 때가 아니면 false</summary>
+    public bool AskFileDone(string id, string content)
+    {
+        if (!profile.KeepsTodos || retired || asking || pending || queued || replyClock.IsEnabled || Silent || Holding)
+            return false;
+        AddLine(ChatTodo.AskFile(content), false);
+        ShowTodoBar("📄 " + content, ("끝냈어", () =>
+        {
+            if (!desk.Mark(id, true))
+                return;
+            // 절반 · 다 끝낸 거면 칭찬이 따로 온다
+            if (!asking)
+                AddLine("수고하셨어요, 선생님!", false);
+        }), ("아직", () => { }));
+        return true;
+    }
+
+    /// <summary>입력칸 위 한 줄 — 단추를 누르거나 다음 말을 보내면 사라진다</summary>
+    private void ShowTodoBar(string text, params (string Label, Action Do)[] actions)
+    {
+        todoBar.Children.Clear();
+        var label = new FxLabel(text, "chat-reply-bar-text") { MaxWidth = double.MaxValue };
+        FxBox.SetGrow(label, true);
+        todoBar.Add(label);
+        foreach (var (name, action) in actions)
+        {
+            var button = new FxButton(name, "chat-reply-cancel") { Focusable = false };
+            button.Click += () =>
+            {
+                HideTodoBar();
+                action();
+            };
+            todoBar.Add(button);
+        }
+        var close = new FxButton("✕", "chat-reply-cancel") { Focusable = false };
+        close.Click += HideTodoBar;
+        todoBar.Add(close);
+        todoBar.Visibility = Visibility.Visible;
+    }
+
+    private void HideTodoBar() => todoBar.Visibility = Visibility.Collapsed;
 
     private const int PictureTalkLines = 16;
 
@@ -1473,7 +1722,8 @@ public sealed partial class ChatPane : Grid
     {
         var sb = new StringBuilder();
         foreach (var line in lines.Skip(Math.Max(0, lines.Count - PictureTalkLines)))
-            sb.Append(line.Text).Append('\n');
+            if (!line.Todo)
+                sb.Append(line.Text).Append('\n');
         return sb.ToString();
     }
 
@@ -1540,7 +1790,7 @@ public sealed partial class ChatPane : Grid
     /// cued 면 끝에 붙은 건 위젯이 끼워 넣은 안내라 할 일 목록을 안 찾는다.
     /// </summary>
     private async void Request(List<LlmMessage> snapshot, long earlierMs, bool asNote, Action? onAnswered,
-        ChatHistory.Line? quote, bool picture, bool cued, bool paper = false)
+        ChatHistory.Line? quote, bool picture, bool cued, bool paper = false, bool todo = false)
     {
         if (asking || snapshot.Count == 0 || !llm.IsReady || cued && ToldToWait)
             return;
@@ -1563,10 +1813,15 @@ public sealed partial class ChatPane : Grid
         var persona = WebPicture.WithGuide(WithNotes(WithNow(WithAffection(known, snapshot), saidAt), asNote), picture, profile);
         var pendingPaper = paper ? ChatPaper.Pending(lines) : null;
         persona = ChatPaper.WithGuide(persona, paper, profile, pendingPaper);
+        persona = ChatTodo.WithGuide(persona, todo);
+        var editable = !cued && profile.KeepsTodos ? EditableTodos() : new List<TodoLine>();
+        persona = ChatTodo.WithEditGuide(persona, editable.Select(t => t.Line.Replace("[ ] ", "") + t.Note).ToList());
+        var praised = cued ? 0 : justDone.Count;
         var pictureDir = profile.PathOf(ChatImage.Dir);
         var paperDir = profile.PathOf(ChatFile.Dir);
         // 되묻고 답하는 사이 처음 부탁이 최근 말풍선에서 밀려났어도 서류를 쓸 때는 보이게
         var olderFiles = paper ? OlderFiles() + (pendingPaper == null ? "" : "\n\n[처음 부탁한 말]\n" + pendingPaper) : "";
+        var sentFiles = lines.Skip(lines.Count - PaperLookBack).Where(l => !l.Mine && l.File != null && !string.IsNullOrEmpty(l.Caption)).ToList();
         var startedIn = era;
         asking = true;
         ShowWaiting();
@@ -1577,7 +1832,7 @@ public sealed partial class ChatPane : Grid
         {
             (answer, made) = await Task.Run(() =>
             {
-                var work = ChatPaper.Resolve(llm.Chat(persona, snapshot, LlmMode.Fast, true), paper, profile, llm, snapshot, olderFiles, paperDir);
+                var work = ChatPaper.Resolve(llm.Chat(persona, snapshot, replyMode, true), paper, profile, llm, snapshot, olderFiles, paperDir, sentFiles);
                 var raw = work.Text;
                 var wanted = picture || WebPicture.Faked(raw);
                 return (WebPicture.Resolve(raw, wanted && !guarded && !AffectionDrops(raw), pictureDir, profile), work);
@@ -1612,13 +1867,16 @@ public sealed partial class ChatPane : Grid
             return;
         }
         var at = Days.NowMs() - earlierMs;
-        var reply = TakeAffection(answer.Text, at, !cued);
+        var reply = TakeAffection(WriteTodos(answer.Text, todo, editable, out var todoSaid), at, !cued);
+        justDone.RemoveRange(0, Math.Min(praised, justDone.Count));
         var marked = useNotes ? NoteIn(reply) : null;
         var bubbles = Split(marked ?? UnwrapNotes(reply));
         if (bubbles.Count == 0 && answer.Picture != null)
             bubbles.Add(answer.Picture.Caption);
         if (bubbles.Count == 0 && made.File != null)
             bubbles.Add(ChatPaper.Here);
+        if (bubbles.Count == 0 && todoSaid != null)
+            bubbles.Add(todoSaid);
         if (made.Missed)
             bubbles.Add(ChatPaper.Missed);
         if (answer.Missed)
@@ -1827,6 +2085,13 @@ public sealed partial class ChatPane : Grid
                 paperNext = null;
                 AddLine(ChatFile.LineText(paper.Name), false, Days.NowMs() - earlierMs, false, null, paper.Text, paper.Path);
             }
+            if (cardNext != null)
+            {
+                var card = cardNext;
+                cardNext = null;
+                AddLine(TodoBubble.TextOf(card.Todos), false, Days.NowMs() - earlierMs, false, null, null, null, card.Todos);
+                card.Line = lines[^1];
+            }
             asking = false;
             if (queued)
             {
@@ -1884,8 +2149,8 @@ public sealed partial class ChatPane : Grid
 
     private void AddLine(string text, bool mine, long at, bool note) => AddLine(text, mine, at, note, null, null);
 
-    /// <summary>image 가 있으면 사진 한 장, file 이 있으면 문서 하나를 올리는 줄. caption 이 null 이면 아직 안 읽은 것</summary>
-    private void AddLine(string text, bool mine, long at, bool note, string? image, string? caption, string? file = null)
+    /// <summary>image 가 있으면 사진 한 장, file 이 있으면 문서 하나를 올리는 줄. caption 이 null 이면 아직 안 읽은 것. todos 가 있으면 할 일 카드</summary>
+    private void AddLine(string text, bool mine, long at, bool note, string? image, string? caption, string? file = null, List<ChatHistory.TodoNote>? todos = null)
     {
         var line = new ChatHistory.Line(mine, text, at)
         {
@@ -1893,6 +2158,8 @@ public sealed partial class ChatPane : Grid
             Image = image,
             File = file,
             Caption = caption,
+            Todo = todos != null,
+            Todos = todos,
             CutIn = mine && asking,
         };
         if (!mine && quoteNext != null)
@@ -1976,7 +2243,7 @@ public sealed partial class ChatPane : Grid
     {
         var asked = MentionsTodo(snapshot);
         var picked = asked ? new List<string>() : PickedTodos(snapshot);
-        if (!asked && picked.Count == 0)
+        if (!asked && picked.Count == 0 && justDone.Count == 0)
             return b;
         var todos = todoItems().Select(t => t.Line).ToList();
         var list = todos.Count == 0 ? "(오늘은 적어둔 할 일이 없어.)" : string.Join("\n", todos);
@@ -1987,6 +2254,17 @@ public sealed partial class ChatPane : Grid
             [x] 는 끝낸 것, [ ] 는 아직 안 한 것이야.
 
             """ + list;
+        if (justDone.Count > 0)
+            return output.TrimEnd() + "\n" + """
+
+                [방금 끝낸 할 일]
+                상대가 방금 끝냈다고 해서 위젯이 체크해 뒀어:
+
+                """ + string.Join("\n", justDone.Select(t => "- " + t)) + """
+
+                네 말투로 자연스럽게 알아봐 주고 칭찬해줘. 목록을 읊거나 했는지 되묻지는 마.
+
+                """;
         if (picked.Count == 0)
             return output;
         return output.TrimEnd() + "\n" + """
@@ -2000,7 +2278,7 @@ public sealed partial class ChatPane : Grid
             아직 안 했으면 응원하거나 살짝 챙기고, 이미 끝냈으면 그걸 알아봐줘.
             목록을 줄줄 읊거나 다른 할 일까지 끌어오지는 마. 엉뚱한 얘기 같으면 모른 척 넘어가.
 
-            """;
+            """ + (profile.KeepsTodos ? "체크는 위젯이 하니 네가 체크했다고 말하지 마. 다 했는지 애매하게 말하면 다 끝났는지 물어봐.\n" : "");
     }
 
     private string WithStatus(string b, List<LlmMessage> snapshot)
@@ -2357,6 +2635,8 @@ public sealed partial class ChatPane : Grid
         var held = new List<ChatHistory.Line>();
         foreach (var line in lines.Skip(start))
         {
+            if (line.Todo)
+                continue;
             if (line.Mine && line.CutIn)
             {
                 held.Add(line);
@@ -2421,7 +2701,7 @@ public sealed partial class ChatPane : Grid
         var output = new List<ChatHistory.Line>();
         var edge = WindowStart();
         for (var i = 0; i < edge; i++)
-            if (lines[i].At > foldedUpTo)
+            if (lines[i].At > foldedUpTo && !lines[i].Todo)
                 output.Add(lines[i]);
         return output;
     }
@@ -2697,12 +2977,20 @@ public sealed partial class ChatPane : Grid
 
     private double BubbleMax => scroll.ActualWidth > 0 ? scroll.ActualWidth * 0.7 : 300;
 
-    /// <summary>글 말풍선 — 주소는 눌러서 열 수 있게 (BubbleText). 지난 대화 창도 같이 쓴다</summary>
-    internal static FrameworkElement TextBubble(string text, bool mine, int theirsIndex)
+    /// <summary>글 말풍선 — 주소는 눌러서 열 수 있게 (BubbleText). 지난 대화 창도 같이 쓴다.</summary>
+    internal static FrameworkElement TextBubble(string text, bool mine, int theirsIndex, bool card = false)
     {
-        var box = Css.Add(new Border { Child = BubbleText.Of(text) }, "chat-bubble", mine ? "chat-mine" : "chat-theirs");
+        return BubbleOf(BubbleText.Of(text), mine, theirsIndex, card);
+    }
+
+    /// <summary>child 를 담은 말풍선. card 면 상대가 말 대신 건넨 것(파일 · 할 일)이라 상대 말풍선보다 연하고, 마우스를 올리면 색이 바뀐다</summary>
+    internal static FrameworkElement BubbleOf(UIElement child, bool mine, int theirsIndex, bool card)
+    {
+        var box = Css.Add(new Border { Child = child }, "chat-bubble", mine ? "chat-mine" : "chat-theirs");
         if (!mine)
             Css.Add(box, Theme.ChatCycleClass(theirsIndex));
+        if (card)
+            Css.Add(box, "chat-card");
         box.HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         return box;
     }
@@ -2725,6 +3013,8 @@ public sealed partial class ChatPane : Grid
                 store.Save(lines);
                 Render();
             });
+        else if (line.Todo)
+            label = TodoBubble.Bubble(line, theirsIndex, note => desk.Find(note), likingEmojis);
         else
             label = TextBubble(line.Text, mine, theirsIndex);
         label.MaxWidth = BubbleMax;
