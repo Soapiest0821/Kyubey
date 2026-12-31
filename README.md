@@ -294,6 +294,9 @@ GEMINI_PROVIDER=google
 
 ## 개발용
 
+- `src/Kyubey.Core` — 화면 없이 도는 것들 (대화 기록 · 기억 · 호감도 · LLM · 할 일). 폰 앱과 같이 쓸 거라 WPF 를 쓰면 빌드가 깨진다.
+- `src/Kyubey` — PC 위젯 화면.
+
 ```
 Kyubey.exe --render <png> [chat|goal|notepad]   # 화면 하나를 창 없이 그려 PNG 로 (LLM 은 안 부른다)
 Kyubey.exe --selftest <보고서>                   # CSS 엔진 · 데이터 읽기 확인

@@ -9,7 +9,7 @@ namespace Kyubey.Core;
 /// <summary>
 /// settings.json — Java 판 SettingsDialog 의 데이터 칸 그대로 (이름 · 순서 · 기본값까지).
 ///
-/// 창(설정 화면)은 <see cref="Ui.SettingsDialog"/> 에 따로 있다. Java 판처럼 부를 때마다 파일을 새로 읽는다.
+/// 창(설정 화면)은 Ui.SettingsDialog 에 따로 있다. Java 판처럼 부를 때마다 파일을 새로 읽는다.
 /// 이 판이 모르는 칸(Java 판이 나중에 붙인 것)은 <see cref="Extra"/> 에 들고 있다가 그대로 되써서, 두 판을 오가도 안 깨진다.
 /// </summary>
 public sealed class Settings
@@ -182,10 +182,13 @@ public sealed class Settings
         return value;
     }
 
+    /// <summary>저장할 때마다 부른다 — PC 앱은 여기서 스타일을 새로 입힌다</summary>
+    public static event Action<Settings>? Saved;
+
     public void Save()
     {
         JsonFiles.Write(FilePath, this);
-        Fx.StyleSheets.Load(this);
+        Saved?.Invoke(this);
     }
 
     /// <summary>손으로 고친 settings.json 에 엉뚱한 값이 있어도 정해둔 폭 안으로</summary>

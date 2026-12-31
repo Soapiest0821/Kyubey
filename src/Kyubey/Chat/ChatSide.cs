@@ -265,7 +265,7 @@ internal sealed partial class ChatSide : FxVBox
         label.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            ChatFile.Open(line.File);
+            ChatFileView.Open(line.File);
         };
         return label;
     }

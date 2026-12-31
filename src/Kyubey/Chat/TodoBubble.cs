@@ -1,8 +1,6 @@
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using Kyubey.Core;
 using Kyubey.Fx;
 using Kyubey.Fx.Styling;
 using Kyubey.Todo;
@@ -10,20 +8,16 @@ using Kyubey.Todo;
 namespace Kyubey.Chat;
 
 /// <summary>유우카가 할 일을 적었다고 채팅에 올라오는 카드. 말풍선엔 제목과 내용만 있고, 누르면 마감과 호감도 폭이 작은 창으로 뜬다</summary>
-public static partial class TodoBubble
+public static class TodoBubble
 {
-    public const string Title = "할 일 추가";
     /// <summary>할 일이 여럿이어도 값들이 한 줄로 서게</summary>
     private const double KeyWidth = 66;
-
-    /// <summary>복사 · 답장 · 알림에 쓰이는 글</summary>
-    public static string TextOf(IEnumerable<ChatHistory.TodoNote> notes) => Title + "\n" + string.Join("\n", notes.Select(n => n.Content));
 
     /// <param name="now">그 할 일의 지금 모습 — 나중에 마감을 고쳤으면 고친 걸 보여주게. 오늘 목록에 없으면 null</param>
     public static FrameworkElement Bubble(ChatHistory.Line line, int theirsIndex, Func<ChatHistory.TodoNote, ChatHistory.TodoNote?>? now, IReadOnlyList<string>? emojis)
     {
         var notes = line.Todos ?? new List<ChatHistory.TodoNote>();
-        var body = new FxVBox(3, new FxLabel(Title, "chat-card-title"));
+        var body = new FxVBox(3, new FxLabel(TodoCardText.Title, "chat-card-title"));
         foreach (var note in notes)
             body.Add(BubbleText.Of(note.Content));
         var box = ChatPane.BubbleOf(body, line.Mine, theirsIndex, true);
@@ -87,28 +81,5 @@ public static partial class TodoBubble
             root.Add(Css.Add(new FxVBox(4, new FxLabel(note.Content, "chat-card-title") { WrapText = true }, grid), "chat-card-detail"));
         }
         return root;
-    }
-
-    [GeneratedRegex(@"^· (?<what>.+)(?:\n   ⏰ (?<mo>\d+)월 (?<d>\d+)일 (?<h>\d+):(?<mi>\d+)\n   호감도 \+(?<g>\d+) / -(?<l>\d+))?", RegexOptions.Multiline)]
-    private static partial Regex OldItem();
-
-    /// <summary>세부사항까지 글로 적던 처음 모양의 카드를 지금 모양으로 바꾼다</summary>
-    public static void Upgrade(ChatHistory.Line line)
-    {
-        if (!line.Todo || line.Todos != null)
-            return;
-        line.Todos = OldItem().Matches(line.Text.Replace("\r", "")).Select(m =>
-        {
-            int Part(string name) => int.Parse(m.Groups[name].Value);
-            var due = !m.Groups["mo"].Success ? 0
-                : TodoDue.Parse($"{Part("mo")}/{Part("d")} {m.Groups["h"].Value}:{m.Groups["mi"].Value}", Days.Local(line.At)) ?? 0;
-            return new ChatHistory.TodoNote
-            {
-                Content = m.Groups["what"].Value.Trim(), Due = due,
-                Gain = due == 0 ? 0 : Part("g"), Loss = due == 0 ? 0 : Part("l"),
-            };
-        }).ToList();
-        if (line.Todos.Count > 0)
-            line.Text = TextOf(line.Todos);
     }
 }

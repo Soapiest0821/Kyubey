@@ -2089,7 +2089,7 @@ public sealed partial class ChatPane : Grid
             {
                 var card = cardNext;
                 cardNext = null;
-                AddLine(TodoBubble.TextOf(card.Todos), false, Days.NowMs() - earlierMs, false, null, null, null, card.Todos);
+                AddLine(TodoCardText.TextOf(card.Todos), false, Days.NowMs() - earlierMs, false, null, null, null, card.Todos);
                 card.Line = lines[^1];
             }
             asking = false;
@@ -3006,7 +3006,7 @@ public sealed partial class ChatPane : Grid
         if (line.Image != null && ChatImage.Bubble(line) is { } picture)
             label = picture;
         else if (line.File != null)
-            label = ChatFile.Bubble(line, theirsIndex);
+            label = ChatFileView.Bubble(line, theirsIndex);
         else if (line.Note)
             label = SecretNote.Bubble(line, Nickname, noteSingleClick, () =>
             {
@@ -3239,7 +3239,7 @@ public sealed partial class ChatPane : Grid
         if (hasFile)
             menu.Items.Add(ChatImage.OriginalItem(line.Image!, line.PictureSource));
         if (line.File != null)
-            menu.Items.Add(new FxMenuItem("파일 열기", () => ChatFile.Open(line.File)));
+            menu.Items.Add(new FxMenuItem("파일 열기", () => ChatFileView.Open(line.File)));
         if (line.Mine && !line.Note && line.Image == null && line.File == null)
             menu.Items.Add(edit);
         if (!line.Mine && line.Image != null)

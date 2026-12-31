@@ -154,7 +154,7 @@ public static class ChatArchiveDialog
         }
         else if (line.File != null)
         {
-            label = ChatFile.Bubble(line, theirsIndex);
+            label = ChatFileView.Bubble(line, theirsIndex);
         }
         else if (line.Note)
         {

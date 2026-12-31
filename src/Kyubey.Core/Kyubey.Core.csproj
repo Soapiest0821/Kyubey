@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 화면 없이 도는 것들 — 대화 기록 · 기억 · 호감도 · LLM · 할 일. PC 앱과 폰 앱이 같이 쓴다.
+       net10.0 이라 WPF 나 윈도우에만 있는 걸 끌어다 쓰면 빌드가 깨진다. 이름공간은 PC 앱과 같게 둔다 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Kyubey</RootNamespace>
+    <AssemblyName>Kyubey.Core</AssemblyName>
+  </PropertyGroup>
+
+  <!-- makeit 브랜치는 PC 앱의 AssemblyName 이 Makeit 이다 -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyubey" />
+    <InternalsVisibleTo Include="Makeit" />
+  </ItemGroup>
+
+</Project>

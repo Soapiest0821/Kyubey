@@ -59,7 +59,7 @@ internal static partial class PictureLog
         var found = new HashSet<string>();
         foreach (var profile in ChatProfile.All)
         {
-            found.UnionWith(ChatAvatar.OldUsed(profile).Select(Key));
+            found.UnionWith(AvatarFile.OldUsed(profile).Select(Key));
             foreach (var line in new ChatHistory(profile.PathOf("chat.json")).Load())
                 if (line.PictureSource != null)
                     found.Add(line.PictureSource);

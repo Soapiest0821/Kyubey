@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Serialization;
 using Kyubey.Core;
 
@@ -24,6 +26,8 @@ public sealed class ChatHistory
 
     public sealed class Line
     {
+        /// <summary>줄마다 하나뿐인 이름. 글을 고쳐도 안 바뀐다 — 기기끼리 기록을 맞출 때 이걸로 같은 줄을 알아본다</summary>
+        [JsonPropertyName("id")] public string Id { get; set; } = "";
         [JsonPropertyName("mine")] public bool Mine { get; set; }
         [JsonPropertyName("text")] public string Text { get; set; } = "";
         /// <summary>언제 한 말인지 (epoch ms)</summary>
@@ -67,6 +71,7 @@ public sealed class ChatHistory
 
         public Line(bool mine, string text, long at)
         {
+            Id = Guid.NewGuid().ToString("N");
             Mine = mine;
             Text = text;
             At = at;
@@ -87,16 +92,34 @@ public sealed class ChatHistory
         var lines = new List<Line>();
         if (loaded == null)
             return lines;
+        var ids = loaded.Where(l => !string.IsNullOrEmpty(l?.Id)).Select(l => l.Id).ToHashSet();
         foreach (var line in loaded)
         {
             if (line == null || string.IsNullOrWhiteSpace(line.Text))
                 continue;
+            if (string.IsNullOrEmpty(line.Id))
+                line.Id = OldId(line, ids);
             if (line.At <= 0)
                 line.At = Days.NowMs();
-            TodoBubble.Upgrade(line);
+            TodoCardText.Upgrade(line);
             lines.Add(line);
         }
         return lines;
+    }
+
+    /// <summary>
+    /// id 없이 적힌 예전 줄의 id. 아직 저장 전이라도 읽을 때마다 같은 게 나오게 내용으로 짓는다.
+    /// 똑같은 줄이 또 있으면 차례를 붙여 가른다. 아래에서 시각과 글을 고치기 전에 불러야 한다
+    /// </summary>
+    private static string OldId(Line line, HashSet<string> taken)
+    {
+        for (var n = 0; ; n++)
+        {
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{line.At}|{line.Mine}|{n}|{line.Text}"));
+            var id = Convert.ToHexStringLower(hash.AsSpan(0, 16));
+            if (taken.Add(id))
+                return id;
+        }
     }
 
     /// <summary>지금까지 오간 말을 통째로 덮어쓴다. 내용은 지금 굽고, 파일엔 뒤에서 쓴다</summary>

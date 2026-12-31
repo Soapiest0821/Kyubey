@@ -122,6 +122,20 @@ internal static class SelfTest
             JsonFiles.Write(copy, settings);
             Line($"settings roundtrip -> {copy}");
 
+            // 줄 id — 읽을 때마다 같고, 겹치지 않고, 적었다 읽어도 그대로여야 한다
+            foreach (var profile in Chat.ChatProfile.All)
+            {
+                var lines = new Chat.ChatHistory(profile.PathOf("chat.json")).Load();
+                var ids = lines.Select(l => l.Id).ToList();
+                var again = new Chat.ChatHistory(profile.PathOf("chat.json")).Load().Select(l => l.Id);
+                var trip = Path.Combine(Path.GetDirectoryName(reportPath)!, "chat.roundtrip.json");
+                JsonFiles.Write(trip, lines);
+                var back = new Chat.ChatHistory(trip).Load().Select(l => l.Id);
+                var ok = ids.All(id => id.Length > 0) && ids.Distinct().Count() == ids.Count && ids.SequenceEqual(again) && ids.SequenceEqual(back);
+                File.Delete(trip);
+                Line($"line ids[{profile.Id}]: {lines.Count} {(ok ? "ok" : "BAD")}");
+            }
+
             var launcher = new Search.Launcher();
             Line($"resolve('dev'): {string.Join(" | ", launcher.Resolve("dev").Take(4).Select(r => r.Display))}");
         }

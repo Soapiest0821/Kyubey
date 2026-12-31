@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.IO;
-using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using Kyubey.Core;
@@ -14,15 +13,6 @@ namespace Kyubey.Chat;
 /// </summary>
 public static class ChatAvatar
 {
-    public sealed class Snapshot
-    {
-        [JsonPropertyName("path")] public string Path { get; set; } = "";
-        [JsonPropertyName("at")] public long At { get; set; }
-        [JsonPropertyName("rolledAt")] public long RolledAt { get; set; }
-        /// <summary>PictureLog 가 생기기 전에 썼던 그림 주소. 이제 안 는다</summary>
-        [JsonPropertyName("used")] public HashSet<string> Used { get; set; } = new();
-    }
-
     private const long Day = 24L * 60 * 60 * 1000;
     private const long Gap = 15 * Day;
     private const long RollEvery = Day;
@@ -32,7 +22,7 @@ public static class ChatAvatar
     private static readonly ConcurrentDictionary<ChatProfile, bool> busy = new();
 
     /// <summary>이 상대의 프사. 아직 없으면 null</summary>
-    public static BitmapSource? Image(ChatProfile profile) => ProfileCard.Picture(Load(profile).Path);
+    public static BitmapSource? Image(ChatProfile profile) => ProfileCard.Picture(AvatarFile.Load(profile).Path);
 
     /// <summary>지금 보여주는 작품의 상대들을 다 살핀다. 프사가 바뀔 때마다 onChanged 를 UI 스레드에서 부른다</summary>
     public static void RefreshAll(Action onChanged) => Start(onChanged, Settings.Load().Series.Members.ToArray());
@@ -43,10 +33,7 @@ public static class ChatAvatar
     public static bool Busy(ChatProfile profile) => busy.ContainsKey(profile);
 
     /// <summary>때를 안 따지고 지금 다른 그림으로 바꾼다. 바꿨으면 true, 못 찾았거나 벌써 받는 중이면 false</summary>
-    public static Task<bool> Change(ChatProfile profile) => Task.Run(() => Guarded(profile, () => Fetch(profile, Load(profile))));
-
-    /// <summary>PictureLog 를 처음 만들 때 옮겨 담을 예전 주소들</summary>
-    internal static IEnumerable<string> OldUsed(ChatProfile profile) => Load(profile).Used;
+    public static Task<bool> Change(ChatProfile profile) => Task.Run(() => Guarded(profile, () => Fetch(profile, AvatarFile.Load(profile))));
 
     /// <summary>한 상대 것은 한 번에 하나만 받는다</summary>
     private static bool Guarded(ChatProfile profile, Func<bool> work)
@@ -78,14 +65,14 @@ public static class ChatAvatar
 
     private static bool Update(ChatProfile profile)
     {
-        var snapshot = Load(profile);
+        var snapshot = AvatarFile.Load(profile);
         if (!Roll(snapshot, Days.NowMs()))
             return false;
-        Save(profile, snapshot);
+        AvatarFile.Save(profile, snapshot);
         return Fetch(profile, snapshot);
     }
 
-    private static bool Fetch(ChatProfile profile, Snapshot snapshot)
+    private static bool Fetch(ChatProfile profile, AvatarFile.Snapshot snapshot)
     {
         string? path;
         try
@@ -102,13 +89,13 @@ public static class ChatAvatar
         var old = snapshot.Path;
         snapshot.Path = path;
         snapshot.At = Days.NowMs();
-        Save(profile, snapshot);
+        AvatarFile.Save(profile, snapshot);
         if (!string.IsNullOrWhiteSpace(old))
             ChatImage.Delete(old);
         return true;
     }
 
-    private static bool Roll(Snapshot snapshot, long now)
+    private static bool Roll(AvatarFile.Snapshot snapshot, long now)
     {
         var first = string.IsNullOrWhiteSpace(snapshot.Path) || !File.Exists(Paths.Resolve(snapshot.Path));
         if (first ? now - snapshot.RolledAt < Retry : now - snapshot.At < Gap || now - snapshot.RolledAt < RollEvery)
@@ -116,14 +103,4 @@ public static class ChatAvatar
         snapshot.RolledAt = now;
         return first || Random.Shared.NextDouble() < Chance;
     }
-
-    private static Snapshot Load(ChatProfile profile)
-    {
-        var snapshot = JsonFiles.Read<Snapshot>(profile.PathOf("avatar.json")) ?? new Snapshot();
-        snapshot.Path ??= "";
-        snapshot.Used ??= new();
-        return snapshot;
-    }
-
-    private static void Save(ChatProfile profile, Snapshot snapshot) => JsonFiles.Write(profile.PathOf("avatar.json"), snapshot);
 }

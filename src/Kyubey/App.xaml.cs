@@ -34,6 +34,9 @@ public partial class App : Application
             ex.SetObserved();
         };
         // 얇은 테마 색 스크롤바 · 글꼴을 모든 창에 (Java 판 style.css 의 .scroll-bar · * 와 같은 몫)
+        Core.Settings.Saved += s => Fx.StyleSheets.Load(s);
+        Chat.WebPicture.Keep = (bytes, dir) => Dispatcher.Invoke(() => Chat.ChatImage.Load(bytes)) is { } image
+            ? Dispatcher.Invoke(() => Chat.ChatImage.Save(image, dir)) : null;
         var look = Core.Settings.Load();
         Fx.StyleSheets.Load(look);
         Fx.FxScroll.InstallScrollBarStyle(Resources);
