@@ -81,7 +81,7 @@ public static class ShareDialog
         var heading = new FxLabel(title, "notice-title");
         var sub = Note(subtitle);
 
-        var box = new FxVBox(12, heading, sub, Qr(share.Url), new FxLabel(share.Url, "share-url"));
+        var box = new FxVBox(12, heading, sub, Qr(share.Url, "QR 을 못 그렸어 — 아래 주소를 폰 브라우저에 쳐줘"), new FxLabel(share.Url, "share-url"));
         if (folder != null)
             box.Add(Note("📂 " + folder));
 
@@ -117,12 +117,12 @@ public static class ShareDialog
         dialog.ShowAndWait(owner);
     }
 
-    /// <summary>QR 그림. 못 그렸으면 주소만 보고 손으로 치면 되니 안내만</summary>
-    private static FrameworkElement Qr(string url)
+    /// <summary>QR 그림. 못 그렸으면 failed 를 띄운다</summary>
+    internal static FrameworkElement Qr(string url, string failed = "QR 을 못 그렸어 ㅠㅠ")
     {
         var image = QrImage(url);
         if (image == null)
-            return Note("QR 을 못 그렸어 — 아래 주소를 폰 브라우저에 쳐줘");
+            return Note(failed);
         var view = new Image { Source = image, Width = QrSize, Height = QrSize, Stretch = Stretch.Uniform };
         // QR 은 칸이 딱 떨어져야 잘 잡힌다 — 부드럽게 늘리면 경계가 번진다
         RenderOptions.SetBitmapScalingMode(view, BitmapScalingMode.NearestNeighbor);

@@ -41,7 +41,7 @@ public sealed class SyncLink
         folder = new SyncFolder(root, Path.Combine(dir, StateFile));
     }
 
-    /// <summary>전에 연결해 둔 것. 없으면 null. root 는 기록 폴더, dir 은 연결 정보를 둘 자리 (기록 폴더 바깥)</summary>
+    /// <summary>전에 연결해 둔 것. 없으면 null. root 는 기록 폴더, dir 은 연결 정보를 둘 자리 (기록 폴더 안이어도 되지만 저장소에 올라가면 안 된다 — 열쇠가 들어 있다)</summary>
     public static SyncLink? Load(string root, string dir)
     {
         var file = Path.Combine(dir, LinkFile);
@@ -120,8 +120,15 @@ public sealed class SyncLink
     private async Task Push(CancellationToken stop)
     {
         folder.Capture();
+        Tell(folder.TakeWritten());
         while (folder.Outgoing.Count > 0)
             folder.Sent(await Server.Push(folder.Outgoing.ToList(), stop));
+    }
+
+    private void Tell(List<string> files)
+    {
+        if (files.Count > 0)
+            OnChanged(files);
     }
 
     private async Task Pull(CancellationToken stop)
@@ -134,8 +141,7 @@ public sealed class SyncLink
                 var files = saved.Joining ? folder.Join(changes) : folder.Receive(changes);
                 saved.Upto = upto;
                 Save();
-                if (files.Count > 0)
-                    OnChanged(files);
+                Tell(files);
             }
         }
         if (!saved.Joining)

@@ -149,6 +149,15 @@ public sealed partial class GeminiClient : ILlmClient
 
     public static Provider CurrentProvider() => Provider.Of(Env.All());
 
+    /// <summary>폰에 넘길 .env 줄들 — 지금 쓰는 쪽의 키와 모델</summary>
+    public static Dictionary<string, string> EnvToShare()
+    {
+        var env = Env.All();
+        var picked = Provider.Of(env);
+        return env.Where(e => e.Key is ProviderName or "GEMINI_MODEL" or "GEMINI_FAST_MODEL" || picked.KeyName.IsMatch(e.Key))
+            .Where(e => !string.IsNullOrWhiteSpace(e.Value)).ToDictionary();
+    }
+
     public static void WriteProvider(Provider picked) =>
         Env.Rewrite(name => name == ProviderName, new[] { new KeyValuePair<string, string>(ProviderName, picked.Name.ToLowerInvariant()) });
 

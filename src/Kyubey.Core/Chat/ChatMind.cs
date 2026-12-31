@@ -1,8 +1,10 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Kyubey.Core;
 using Kyubey.Llm;
+using Kyubey.Sync;
 
 namespace Kyubey.Chat;
 
@@ -46,9 +48,13 @@ public sealed partial class ChatMind
         Affection = new Affection(profile.PathOf("affection.json"));
 
         lines = Store.Load();
-        var saved = memory.Load();
-        memo = saved.Memo;
-        foldedUpTo = saved.FoldedUpTo;
+        ReadPrompt();
+        ReadFeelings();
+    }
+
+    [MemberNotNull(nameof(customName), nameof(customPersona), nameof(customNudge), nameof(customTodo), nameof(customPraise), nameof(customGreeting))]
+    private void ReadPrompt()
+    {
         var written = prompt.Load();
         customName = written.Name.Trim();
         customPersona = written.Persona;
@@ -56,7 +62,28 @@ public sealed partial class ChatMind
         customTodo = written.Todo;
         customPraise = written.Praise;
         customGreeting = written.Greeting;
+    }
+
+    [MemberNotNull(nameof(memo))]
+    private void ReadFeelings()
+    {
+        var saved = memory.Load();
+        memo = saved.Memo;
+        foldedUpTo = saved.FoldedUpTo;
         liking = Affection.Load();
+    }
+
+    /// <summary>
+    /// 다른 기기에서 바뀐 기록을 파일에서 다시 읽는다. 남아 있는 줄은 들고 있던 객체 그대로다.
+    /// 파일에 없는 건 잃으니, 고친 걸 저장하지 않은 채로 부르면 안 된다
+    /// </summary>
+    public void Reread()
+    {
+        Adopt.Into(lines, Store.Load(), l => l.Id);
+        ReadPrompt();
+        ReadFeelings();
+        Status.Reload();
+        LikingChanged?.Invoke();
     }
 
     /// <summary>오간 말 전부, 친 순서대로. 고치면 Store.Save 도 부를 것</summary>
@@ -110,8 +137,7 @@ public sealed partial class ChatMind
     /// <summary>호감도와 기억을 파일에서 다시 읽는다 — 파트너를 바꿔 저장하면 바깥에서 고쳐 쓰니까</summary>
     public void Reload()
     {
-        memo = memory.Load().Memo;
-        liking = Affection.Load();
+        ReadFeelings();
         LikingChanged?.Invoke();
     }
 
@@ -1012,7 +1038,7 @@ public sealed partial class ChatMind
     }
 
     /// <summary>기억을 다시 쓰는 일 하나. Until 까지의 말을 접는다</summary>
-    public sealed record Fold(string Persona, string Message, long Until, DateOnly Today)
+    public sealed record Fold(string Persona, string Message, long From, long Until, DateOnly Today)
     {
         /// <summary>막고 기다리는 호출. 실패하면 던진다</summary>
         public string Ask(ILlmClient llm) => llm.Chat(Persona, new[] { new LlmMessage(true, Message) }, LlmMode.Fast);
@@ -1027,12 +1053,14 @@ public sealed partial class ChatMind
         if (pile.Count > FoldMax)
             pile = pile.Take(FoldMax).ToList();
         var today = Today();
-        return new Fold(FoldPersona.TrimEnd() + "\n" + profile.FoldRule, FoldPrompt(WorkingMemory.Prune(memo, today), pile, Nickname, today), pile[^1].At, today);
+        return new Fold(FoldPersona.TrimEnd() + "\n" + profile.FoldRule, FoldPrompt(WorkingMemory.Prune(memo, today), pile, Nickname, today), foldedUpTo, pile[^1].At, today);
     }
 
-    /// <summary>다시 써 온 메모를 받아 남긴다. 빈 메모면 그대로 둔다</summary>
+    /// <summary>다시 써 온 메모를 받아 남긴다. 빈 메모거나, 그새 다른 기기가 먼저 접었으면 그대로 둔다</summary>
     public void TakeFold(Fold fold, string? raw)
     {
+        if (foldedUpTo != fold.From)
+            return;
         var folded = WorkingMemory.Stamp(Clean(raw), fold.Today);
         if (string.IsNullOrWhiteSpace(folded))
             return;

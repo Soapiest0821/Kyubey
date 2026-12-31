@@ -20,13 +20,15 @@ internal static class SelfTest
     {
         var settings = Settings.Load();
         StyleSheets.Load(settings);
-        var stage = new FxStage { Widget = true, SizeToContent = SizeToContent.Manual, Width = 600, Height = 400, Left = -10000, Top = -10000, ShowActivated = false };
+        var height = what == "phone-qr" ? 480 : 400;
+        var stage = new FxStage { Widget = true, SizeToContent = SizeToContent.Manual, Width = 600, Height = height, Left = -10000, Top = -10000, ShowActivated = false };
         stage.ApplySheet();
         var root = Css.Add(new FxBorderPane(), "widget-root");
         FrameworkElement screen = what switch
         {
             "goal" => new Goal.GoalPane(new NoLlm(), new Goal.GoalStore(Goal.GoalStore.DefaultPath), () => { }, () => { }),
             "notepad" => new Notepad.NotepadPane(new Notepad.NotepadStore(Notepad.NotepadStore.DefaultPath), () => { }),
+            "phone" or "phone-qr" => Sync.PhoneDialog.Preview(new Sync.PhoneSync(Paths.JsonDir, Sync.PhoneSync.DefaultDir), what == "phone-qr"),
             _ => new Chat.ChatPane(new NoLlm(), settings.TalkingTo, new Chat.BasePrompt(Chat.BasePrompt.DefaultPath), () => { }, _ => { }),
         };
         if (screen is Chat.ChatPane chat)
@@ -59,7 +61,7 @@ internal static class SelfTest
         }
         Walk(root, 0);
         File.WriteAllText(pngPath + ".txt", dump.ToString());
-        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(600, 400, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(600, height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(root);
         var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
         encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
@@ -137,6 +139,7 @@ internal static class SelfTest
             }
 
             Line("sync: " + SyncTest.Run(Path.Combine(Path.GetDirectoryName(reportPath)!, "sync-test")));
+            Line("phone: " + PhoneTest.Run(Path.Combine(Path.GetDirectoryName(reportPath)!, "phone-test"), new NoLlm()));
 
             var launcher = new Search.Launcher();
             Line($"resolve('dev'): {string.Join(" | ", launcher.Resolve("dev").Take(4).Select(r => r.Display))}");

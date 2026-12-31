@@ -44,6 +44,7 @@ public sealed class TodoDialog
     private readonly FxLabel month = new("", "notice-title");
     private readonly bool full;
     private FxStage? dialog;
+    private static TodoDialog? showing;
 
     private DateOnly weekStart;
     private (int year, int month) viewMonth;
@@ -77,13 +78,18 @@ public sealed class TodoDialog
         while (true)
         {
             var todo = new TodoDialog(docked, full, date);
+            showing = todo;
             todo.Open(owner);
+            showing = null;
             if (!todo.toggle)
                 return;
             full = !full;
             date = todo.selected;
         }
     }
+
+    /// <summary>떠 있으면 다른 기기에서 바뀐 할 일로 맞춘다</summary>
+    public static void Reread() => showing?.pane.Reread();
 
     private void SwitchView()
     {

@@ -61,6 +61,7 @@ public static class LateWriter
             var temp = path + ".tmp";
             File.WriteAllBytes(temp, bytes);
             File.Move(temp, path, overwrite: true);
+            JsonFiles.Tell(path);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

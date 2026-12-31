@@ -28,8 +28,12 @@ public sealed class BasePrompt
     public BasePrompt(string path)
     {
         this.path = path;
-        custom = JsonFiles.Read<Snapshot>(path)?.Base ?? "";
+        Reload();
     }
+
+    /// <summary>파일에서 다시 읽는다 — 다른 기기에서 고쳤을 때</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(custom))]
+    public void Reload() => custom = JsonFiles.Read<Snapshot>(path)?.Base ?? "";
 
     /// <summary>지금 쓰는 기본 프롬프트 — 고쳐 쓴 게 없으면 Default</summary>
     public string Text => string.IsNullOrWhiteSpace(custom) ? Default : custom;

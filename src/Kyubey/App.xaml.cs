@@ -85,6 +85,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        Core.LateWriter.SettleAll();
         single?.Dispose();
         base.OnExit(e);
     }

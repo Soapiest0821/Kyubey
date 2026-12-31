@@ -30,7 +30,7 @@ public static class SettingsDialog
     private static readonly object NoPartner = new();
 
     /// <summary>창을 띄우고 닫힐 때까지 기다린다. "저장" 으로 닫았으면 그 설정, 아니면 null</summary>
-    public static Settings? Show(FxStage? owner, bool full)
+    public static Settings? Show(FxStage? owner, bool full, Action<Window>? onPhone = null)
     {
         var firstRun = !Settings.Exists;
         var settings = Settings.Load();
@@ -470,7 +470,14 @@ public static class SettingsDialog
         }.Select(o => o?.GetHashCode().ToString() + ":" + o));
         var originalForm = Form();
 
-        var buttons = new FxHBox(8, FxRegion.Spacer(), cancel, ok) { Alignment = Pos.CenterRight };
+        var buttons = new FxHBox(8) { Alignment = Pos.CenterRight };
+        if (onPhone != null && !firstRun)
+        {
+            var phone = new FxButton("📱 폰 연결…", "dialog-button");
+            phone.Click += () => onPhone(dialog);
+            buttons.Add(phone);
+        }
+        buttons.Add(FxRegion.Spacer(), cancel, ok);
 
         var widgetPage = Page(themeTitle, themeRow, opacityTitle, opacityRow, opacityHint, fontTitle, usePretendard,
             openTitle, openRow, auroraTodos, fullTitle, startFull, escFull, todoTitle, todoModeRow, pickerRow);

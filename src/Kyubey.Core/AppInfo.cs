@@ -36,6 +36,9 @@ public static class AppInfo
     /// <summary>업데이트를 찾는 GitHub 저장소</summary>
     public const string Repository = "Soapiest0821/Kyubey";
 
+    /// <summary>폰과 기록을 맞추는 서버 (server/). 비었으면 아직 없는 것. .env 의 SYNC_SERVER 가 있으면 그걸 쓴다</summary>
+    public const string SyncServer = "";
+
     /// <summary>이 판의 Release 태그 머리 (태그는 이 뒤에 1.2.3). 설치 파일은 {Name}-1.2.3.msi</summary>
     public const string ReleaseTagPrefix = "kyubey-v";
 }

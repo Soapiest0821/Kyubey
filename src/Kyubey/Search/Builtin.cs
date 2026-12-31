@@ -16,6 +16,7 @@ public sealed class Builtin
     public static readonly Builtin Exit = new("exit", "위젯 끄기");
     public static readonly Builtin SendFile = new("파일 송신", "폰으로 파일 보내기 (QR)");
     public static readonly Builtin ReceiveFile = new("파일 수신", "폰에서 파일 받기 (QR → 다운로드 폴더)");
+    public static readonly Builtin Phone = new("폰 연결", "폰에서도 이어서 수다 떨기 (QR)", "휴대폰 연결", "phone");
     /// <summary>되돌릴 수 없어서 이름을 통째로 쳐야 목록에 오른다 (Resolver.MatchBuiltins)</summary>
     public static readonly Builtin ClearChat = new("채팅 삭제", "채팅 상대랑 나눈 얘기 지우기", "대화 삭제");
     public static readonly Builtin ChatPrompt = new("채팅 프롬프트", "채팅 상대 이름 · 성격(프롬프트) 고치기", "대화 프롬프트");
@@ -31,7 +32,7 @@ public sealed class Builtin
     /// <summary>Java 판 enum 순서 그대로 — 목록에 뜨는 순서가 이걸 따른다</summary>
     public static readonly IReadOnlyList<Builtin> All = new[]
     {
-        New, Edit, Scan, Settings, Capture, Restart, Exit, SendFile, ReceiveFile,
+        New, Edit, Scan, Settings, Capture, Restart, Exit, SendFile, ReceiveFile, Phone,
         ClearChat, ChatPrompt, ResetLiking, Keys, Todo, Top, Patch, Prompt, Update,
     }.Where(b => b != Update || AppInfo.Updates).ToArray();
 

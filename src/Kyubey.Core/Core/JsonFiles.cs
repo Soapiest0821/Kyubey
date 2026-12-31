@@ -61,6 +61,11 @@ public static class JsonFiles
         }
     }
 
+    /// <summary>기록을 하나 썼다 — 동기화가 듣는다. 아무 스레드에서나 온다</summary>
+    public static event Action<string>? Written;
+
+    internal static void Tell(string path) => Written?.Invoke(path);
+
     /// <summary>
     /// 쓴다. 다 쓴 임시 파일을 갈아끼워서, 쓰다 꺼져도 원래 파일이 반토막 나지 않게.
     /// </summary>
@@ -75,6 +80,7 @@ public static class JsonFiles
             var temp = path + ".tmp";
             File.WriteAllText(temp, text, new UTF8Encoding(false));
             File.Move(temp, path, overwrite: true);
+            Tell(path);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

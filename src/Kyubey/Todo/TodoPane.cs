@@ -10,6 +10,7 @@ using Kyubey.Chat;
 using Kyubey.Core;
 using Kyubey.Fx;
 using Kyubey.Fx.Styling;
+using Kyubey.Sync;
 
 namespace Kyubey.Todo;
 
@@ -110,6 +111,29 @@ public sealed class TodoPane : FxScroll
             day = null;
             Render("할 일 파일을 못 읽었어: " + e.Message);
         }
+    }
+
+    /// <summary>다른 기기에서 바뀐 할 일로 맞춘다. 칸에 뭘 치는 중이면 다 치고 나서 그린다</summary>
+    public void Reread()
+    {
+        if (Day is not { } date || day == null)
+            return;
+        try
+        {
+            var fresh = store.DayOf(date);
+            Adopt.Into(day.Todos, fresh.Todos, t => t.Id);
+            day.HalfPraised = fresh.HalfPraised;
+            day.AllPraised = fresh.AllPraised;
+            Adopt.Into(categories, store.Categories(), c => c.Id);
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            ShowWarning("할 일 파일을 못 읽었어: " + e.Message);
+            return;
+        }
+        if (!(IsKeyboardFocusWithin && Keyboard.FocusedElement is TextBox))
+            Render(null);
+        OnChange();
     }
 
     /// <summary>지금 보이는 날. 아직 못 읽었으면 null</summary>

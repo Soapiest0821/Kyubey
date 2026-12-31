@@ -19,6 +19,7 @@ using Kyubey.Llm;
 using Kyubey.Notepad;
 using Kyubey.Search;
 using Kyubey.Share;
+using Kyubey.Sync;
 using Kyubey.Todo;
 using Kyubey.Ui;
 using Kyubey.Win;
@@ -62,6 +63,7 @@ public sealed class MainWindow : FxStage
     private readonly History history;
     private readonly ILlmClient llm;
     private readonly BasePrompt basePrompt = new(BasePrompt.DefaultPath);
+    private readonly PhoneSync phoneSync = new(Paths.JsonDir, PhoneSync.DefaultDir);
 
     private readonly FxTextField inputField = new();
     private readonly FxListView<SearchResult> resultList = new();
@@ -262,6 +264,8 @@ public sealed class MainWindow : FxStage
         };
         fileClock.Start();
         ChatAvatar.RefreshAll(() => chatPane.RefreshMembers());
+        phoneSync.OnChanged = TakePhoneRecords;
+        phoneSync.Resume();
 
         // ── 겹 (화면 · 그림 · 배지 · 상대 목록) ──
         layers.Children.Add(root);
@@ -1002,6 +1006,25 @@ public sealed class MainWindow : FxStage
         return false;
     }
 
+    /// <summary>폰에서 바뀐 기록을 들고 있는 화면들에 다시 읽힌다. 안 읽히면 다음에 저장할 때 옛것으로 덮어 버린다</summary>
+    private void TakePhoneRecords(IReadOnlyList<string> files)
+    {
+        var mine = "partners/" + chatPane.Profile.Id + "/";
+        if (files.Contains("prompt-base.json"))
+            basePrompt.Reload();
+        if (files.Any(f => f.StartsWith(mine, StringComparison.Ordinal)))
+        {
+            chatPane.Reread();
+            if (fullMode && root.Center == chatPane)
+                partnerFloat.Refresh(chatPane);
+        }
+        if (files.Any(f => f.StartsWith("todo/", StringComparison.Ordinal)))
+        {
+            todoPane.Reread();
+            TodoDialog.Reread();
+        }
+    }
+
     private ChatPane BuildChat(Settings settings)
     {
         var pane = new ChatPane(llm, settings.TalkingTo, basePrompt, ShowHome, ShowUnread) { OnEscFull = EscFull };
@@ -1438,6 +1461,8 @@ public sealed class MainWindow : FxStage
             ShareDialog.Send(Front);
         else if (builtin == Builtin.ReceiveFile)
             ShareDialog.Receive(Front);
+        else if (builtin == Builtin.Phone)
+            PhoneDialog.Show(Front, phoneSync);
         else if (builtin == Builtin.Settings)
             OpenSettings();
         else if (builtin == Builtin.Scan)
@@ -1508,7 +1533,7 @@ public sealed class MainWindow : FxStage
     private void OpenSettings()
     {
         var rootsBefore = Settings.Load().ScanRoots.ToList();
-        var settings = SettingsDialog.Show(Front, fullMode);
+        var settings = SettingsDialog.Show(Front, fullMode, owner => PhoneDialog.Show(owner, phoneSync));
         if (settings == null)
         {
             // 고르는 동안 비춰본 테마 · 투명도를 되돌린다

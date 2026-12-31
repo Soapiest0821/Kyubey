@@ -32,6 +32,8 @@ public sealed class SyncFolder
     private readonly string root;
     private readonly string statePath;
     private readonly State state;
+    /// <summary>합친 걸로 고쳐 쓴 파일들 — TakeWritten 이 거둬 간다</summary>
+    private readonly SortedSet<string> written = new(StringComparer.Ordinal);
     /// <summary>다 본 파일의 고친 때와 크기 — 그대로면 다시 안 읽는다</summary>
     private readonly Dictionary<string, (DateTime, long)> looked = new();
 
@@ -80,6 +82,16 @@ public sealed class SyncFolder
         return count;
     }
 
+    /// <summary>
+    /// 지난번 뒤로 고쳐 쓴 파일들을 거둬 간다. 못 썼던 걸 Capture 가 이어 쓰기도 하니 Capture 뒤에도 볼 것
+    /// </summary>
+    public List<string> TakeWritten()
+    {
+        var output = written.ToList();
+        written.Clear();
+        return output;
+    }
+
     /// <summary>다른 기기의 변경을 합친다. 내용이 바뀐 파일들 (기록 폴더 기준) — 메모리에 든 게 있으면 다시 읽을 것</summary>
     public List<string> Receive(IEnumerable<Change> changes)
     {
@@ -100,11 +112,12 @@ public sealed class SyncFolder
             if (state.Replica.Take(change) && SyncShape.Of(change.Doc) != null)
                 touched.Add(change.Doc);
         if (touched.Count == 0)
-            return new List<string>();
+            return TakeWritten();
         state.Dirty.UnionWith(touched);
         // 합친 것부터 남기고 파일을 쓴다. 거꾸로면 쓰다 꺼졌을 때 남의 변경이 내 것으로 보여 호감도가 두 번 오른다
         SaveState();
-        return WriteDirty();
+        WriteDirty();
+        return TakeWritten();
     }
 
     // ── 파일 → 변경 ──
@@ -315,12 +328,11 @@ public sealed class SyncFolder
         return output;
     }
 
-    /// <summary>합쳐 두고 못 쓴 파일을 쓴다. 내용이 바뀐 파일들</summary>
-    private List<string> WriteDirty()
+    /// <summary>합쳐 두고 못 쓴 파일을 쓴다</summary>
+    private void WriteDirty()
     {
-        var changed = new List<string>();
         if (state.Dirty.Count == 0)
-            return changed;
+            return;
         foreach (var doc in state.Dirty.Order(StringComparer.Ordinal).ToList())
         {
             var shape = SyncShape.Of(doc)!;
@@ -342,10 +354,9 @@ public sealed class SyncFolder
             if (shape.Lists.Length > 0)
                 state.Shown[doc] = shape.Lists.SelectMany(l => Keys(doc, l)).ToList();
             if (!JsonNode.DeepEquals(local, file))
-                changed.Add(doc);
+                written.Add(doc);
         }
         SaveState();
-        return changed;
     }
 
     private void SaveState() => Replace(statePath, JsonSerializer.Serialize(state));

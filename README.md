@@ -94,6 +94,7 @@
 | 기능                                     | 부르는 법                                                                                |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------- |
 | 화면 자르기                              | `Win+Alt+Z` 또는 `캡쳐` — 드래그해서 고르고, `X` 이미지/텍스트(OCR), `C` 복사만/검색까지 |
+| 폰에서도 이어서 수다 떨기                | `폰 연결` — 뜨는 QR 을 폰 앱으로 찍는다 (폰 앱은 만드는 중)                              |
 | 폰으로 파일 보내기 / 받기                | `파일 송신` / `파일 수신` — 뜨는 QR 을 폰으로 찍는다 (같은 와이파이)                     |
 
 ### 위젯 관리
@@ -296,7 +297,8 @@ GEMINI_PROVIDER=google
 
 - `src/Kyubey.Core` — 화면 없이 도는 것들 (대화 기록 · 기억 · 호감도 · LLM · 할 일). 폰 앱과 같이 쓸 거라 WPF 를 쓰면 빌드가 깨진다.
 - `src/Kyubey` — PC 위젯 화면.
-- `src/Kyubey.Core/Sync` — 기기끼리 기록 맞추기. 바뀐 것만 뽑고 (`SyncFolder.Capture`) 받은 걸 합친다 (`Receive`). 아직 앱에는 안 이어져 있다.
+- `src/Kyubey.Core/Sync` — 기기끼리 기록 맞추기. 바뀐 것만 뽑고 (`SyncFolder.Capture`) 받은 걸 합친다 (`Receive`). 앱에서는 `src/Kyubey/Sync/PhoneSync` 가 돌리고,
+  받은 기록은 `MainWindow.TakePhoneRecords` 가 화면들에 다시 읽힌다 — 기록을 메모리에 드는 화면을 새로 만들면 거기에도 이을 것.
   규칙을 고쳤으면 `KYUBEY_SYNC_ROUNDS=30` 을 주고 `--selftest` 를 돌려 볼 것.
 - `server` — 기기 사이에서 기록을 전하는 서버 ([server/README.md](server/README.md)).
 

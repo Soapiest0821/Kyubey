@@ -24,11 +24,18 @@ public sealed class ChatStatus
     private const long Retry = 60L * 60 * 1000;
 
     private readonly string path;
-    private readonly Snapshot current;
+    private Snapshot current;
 
     public ChatStatus(string path)
     {
         this.path = path;
+        Reload();
+    }
+
+    /// <summary>파일에서 다시 읽는다 — 다른 기기에서 바뀌었을 때</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(current))]
+    public void Reload()
+    {
         current = JsonFiles.Read<Snapshot>(path) ?? new Snapshot();
         current.Text ??= "";
     }

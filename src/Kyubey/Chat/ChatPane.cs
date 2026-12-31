@@ -372,6 +372,16 @@ public sealed partial class ChatPane : Grid
 
     private void Restore()
     {
+        ReadPresence();
+        ShowLikingLabel();
+        ShowName();
+
+        greeted = lines.Count > 0 || clearedAt > 0;
+        Render();
+    }
+
+    private void ReadPresence()
+    {
         var seen = presence.Load();
         readAt = seen.ReadAt;
         focusAt = seen.FocusAt;
@@ -384,11 +394,42 @@ public sealed partial class ChatPane : Grid
         waitReadAt = seen.WaitReadAt;
         stungAt = seen.StungAt;
         ignoredNudges = seen.IgnoredNudges;
-        ShowLikingLabel();
-        ShowName();
+    }
 
-        greeted = lines.Count > 0 || clearedAt > 0;
-        Render();
+    /// <summary>다른 기기에서 바뀐 기록으로 화면을 맞춘다. 치던 글과 보던 자리는 그대로 둔다</summary>
+    public void Reread()
+    {
+        if (retired)
+            return;
+        var talked = lines.Count > 0;
+        var waiting = talked && lines[^1].Mine;
+        var atBottom = scroll.VerticalOffset >= scroll.ScrollableHeight - 4;
+        mind.Reread();
+        ReadPresence();
+        greeted = greeted || lines.Count > 0 || clearedAt > 0;
+        if (talked && lines.Count == 0)
+            DropRequests(); // 다른 기기에서 대화를 지웠다 — 받던 답이 빈 대화에 떨어지지 않게
+        else if (waiting && !lines[^1].Mine && !asking)
+            pending = false; // 못 받고 있던 답을 다른 기기가 받아 왔다
+        if (replyTo != null && !lines.Contains(replyTo) || editing != null && !lines.Contains(editing))
+            CancelReply();
+        if (ReadAll())
+            SetUnread(0);
+        ShowName();
+        Render(atBottom);
+        side.Refresh();
+    }
+
+    /// <summary>기다리던 답과 접던 기억을 다 버린다</summary>
+    private void DropRequests()
+    {
+        era++;
+        asking = false;
+        HideWaiting();
+        folding = false;
+        pending = false;
+        queued = false;
+        replyClock.Stop();
     }
 
     // ── 자리 ──
@@ -555,7 +596,7 @@ public sealed partial class ChatPane : Grid
     /// </summary>
     public void ClearChat(bool keep)
     {
-        era++;
+        DropRequests();
         if (keep)
             archive.Save(lines, affection.SnapshotOf(liking));
         else
@@ -568,12 +609,6 @@ public sealed partial class ChatPane : Grid
         store.Save(lines);
         affection.ClearHistory(liking);
 
-        asking = false;
-        HideWaiting();
-        folding = false;
-        pending = false;
-        queued = false;
-        replyClock.Stop();
         CancelReply();
         SetNoteNext(false);
         side.Refresh();
